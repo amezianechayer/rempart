@@ -36,7 +36,7 @@ type scriptReport struct {
 func paritySets() map[string]map[string][]byte {
 	b := func(s string) []byte { return []byte(s) }
 	trivy := func(misconf string) []byte {
-		return b(`{"Results":[{"Target":"main.tf","Misconfigurations":[` + misconf + `]}]}`)
+		return b(`{"Results":[{"Target":"main.tf","Type":"terraform","MisconfSummary":{"Successes":1,"Failures":1},"Misconfigurations":[` + misconf + `]}]}`)
 	}
 	var many strings.Builder
 	for i := range 150 {
@@ -64,11 +64,32 @@ func paritySets() map[string]map[string][]byte {
 		},
 		"clean": {
 			"tofu-validate.json": b(`{"valid":true,"diagnostics":[]}`), "tflint.json": b(`{"issues":[],"errors":[]}`),
-			"checkov.json": b(`{"results":{"failed_checks":[]}}`), "trivy.json": b(`{"Results":null}`), "rempart.json": b(`[]`),
+			"checkov.json": b(checkovOK), "trivy.json": b(trivyOK), "rempart.json": b(`[]`),
+		},
+		"nothing_analysed": {
+			"trivy.json": b(`{"Results":null}`), "checkov.json": b(`{"passed":0,"failed":0,"skipped":0,"parsing_errors":0,"resource_count":0}`),
+			"tofu-validate.json": b(`{"diagnostics":[]}`),
+		},
+		"scanner_completeness": {
+			"trivy.json":   b(`{"Results":[{"Target":"a.tf","Type":"terraform","MisconfSummary":{"Successes":0,"Failures":0}},{"Target":"Chart.yaml","Type":"helm","MisconfSummary":{"Successes":2,"Failures":0}}]}`),
+			"checkov.json": b(`[` + checkovOK + `,{"results":{"failed_checks":[],"parsing_errors":["x.tf"]},"summary":{"parsing_errors":1,"resource_count":1}}]`),
+		},
+		"scanner_complete_variants": {
+			"trivy.json":   b(`{"Results":[{"Target":"a.tf","Type":"terraform","MisconfSummary":{"Successes":0,"Failures":0}},{"Target":"b.tf","Type":"terraform","MisconfSummary":{"Successes":1,"Failures":0}}]}`),
+			"checkov.json": b(`{"results":{"failed_checks":[]},"summary":{"parsing_errors":0,"resource_count":3}}`),
+		},
+		"validate_coherence":   {"tofu-validate.json": b(`{"valid":true,"diagnostics":[{"severity":"error","summary":"s"}]}`)},
+		"validate_coherence_2": {"tofu-validate.json": b(`{"valid":false,"diagnostics":[{"severity":"warning","summary":"s"}]}`)},
+		"json_depth_3000":      {"trivy.json": b(strings.Repeat("[", 3000) + strings.Repeat("]", 3000))},
+		"json_number_5000":     {"trivy.json": b(`{"Results":[{"Target":"a.tf","Type":"terraform","MisconfSummary":{"Successes":1,"Failures":1},"Misconfigurations":[{"AVDID":"X","Severity":"LOW","CauseMetadata":{"StartLine":` + strings.Repeat("7", 5000) + `}}]}]}`)},
+		"json_bounds_edge": {
+			"tflint.json":  b(`{"issues":[],"errors":[],"x":` + strings.Repeat("[", 63) + strings.Repeat("]", 63) + `,"n":` + strings.Repeat("1", 100) + `}`),
+			"rempart.json": b(strings.Repeat("[", 65) + strings.Repeat("]", 65)),
+			"trivy.json":   b(`{"Results":[{"Target":"a.tf","Type":"terraform","MisconfSummary":{"Successes":1,"Failures":0}}],"n":-` + strings.Repeat("1", 98) + `e5}`),
 		},
 		"none":         {},
-		"checkov_list": {"checkov.json": b("[" + rawCheckov + `,{"passed":0},{"results":null}]`)},
-		"checkov_severities": {"checkov.json": b(`{"results":{"failed_checks":[
+		"checkov_list": {"checkov.json": b("[" + rawCheckov + "," + checkovOK + "]")},
+		"checkov_severities": {"checkov.json": b(`{"summary":{"parsing_errors":0,"resource_count":6},"results":{"parsing_errors":[],"failed_checks":[
 			{"check_id":"A","severity":null},{"check_id":"B"},{"check_id":"C","severity":""},{"check_id":"D","severity":"high"},
 			{"check_id":"E","severity":"HIGH","file_line_range":[]},{"check_id":"","severity":"LOW","file_line_range":["7"]}]}}`)},
 		"invalid_shapes": {
@@ -87,7 +108,7 @@ func paritySets() map[string]map[string][]byte {
 		"invalid_utf8": {"tflint.json": append(b(`{"issues":[{"rule":{"name":"r","severity":"notice"},"message":"`), append([]byte{0xff, 0xfe}, b(`"}],"errors":[]}`)...)...)},
 		"surrogates":   {"tflint.json": b(`{"issues":[{"rule":{"name":"\ud800r","severity":"notice"},"message":"a\udc00b\ud83d\ude00c","range":{"filename":"x.tf"}}],"errors":[]}`)},
 		"unknown_severities": {
-			"tofu-validate.json": b(`{"diagnostics":[{"severity":"fatal","summary":"s","detail":"d"},{"summary":"no severity"},{"severity":"warning","summary":"w"},{"severity":"error"}]}`),
+			"tofu-validate.json": b(`{"valid":false,"diagnostics":[{"severity":"fatal","summary":"s","detail":"d"},{"summary":"no severity"},{"severity":"warning","summary":"w"},{"severity":"error"}]}`),
 			"tflint.json":        b(`{"issues":[{"rule":{"name":"r","severity":"fatal"}},{"rule":{"name":"s","severity":"ERROR"}},{"rule":"x"},{}],"errors":[{},{"message":7}]}`),
 			"trivy.json":         trivy(`{"AVDID":"A","Severity":"UNKNOWN","Status":"FAIL"},{"ID":"B","Severity":"low"},{"Severity":"HIGH","Status":"PASS"},{"Status":"FAIL"}`),
 			"rempart.json":       b(`[{"code":"X","source":"rempart","severity":"bogus","resource":"","file":"","line":0,"message":""}]`),

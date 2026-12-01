@@ -117,7 +117,10 @@ func loadCheckToolchain(stderr io.Writer) *validate.Toolchain {
 // finding is already escaped (no control or bidirectional character).
 func writeCheckSummary(w io.Writer, r vdomain.Report) {
 	verdict := "ok"
-	if !r.OK {
+	switch {
+	case !r.OK && !r.Complete:
+		verdict = "refused (incomplete: a required stage was not evaluated)"
+	case !r.OK:
 		verdict = "refused"
 	}
 	_, _ = fmt.Fprintf(w, "%s: %d findings (%d omitted), score %d\n", verdict, len(r.Findings)+r.Omitted, r.Omitted, r.Score)

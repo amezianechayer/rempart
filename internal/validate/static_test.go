@@ -391,6 +391,26 @@ func TestStaticGateRefusesCodeExecution(t *testing.T) {
 			requireFinding(t, got, c.code, file)
 		})
 	}
+	t.Run("empty_bundle", func(t *testing.T) {
+		// Obligation (ja): a bundle without any file of a root is refused.
+		requireFinding(t, Static(bundleFS(map[string]string{"README.md": "# x\n"}), ModeBundle), CodeStaticFile, ".")
+	})
+	t.Run("empty_module", func(t *testing.T) {
+		requireFinding(t, Static(moduleFS(map[string]string{"README.md": "# x\n"}), ModeModule), CodeStaticFile, ".")
+	})
+	t.Run("tree_over_its_bound", func(t *testing.T) {
+		// Obligation (iz): a total budget for the tree.
+		files := goodBundle()
+		for i := range 65 {
+			files[fmt.Sprintf("infra/pad%02d.tf", i)] = "locals {}\n" + strings.Repeat("#", 1<<20-20)
+		}
+		requireFinding(t, Static(bundleFS(files), ModeBundle), CodeStaticFile, ".")
+	})
+	t.Run("file_swapped_for_a_pipe", func(t *testing.T) {
+		// Obligation (iz): the kind of a file is checked on the opened file.
+		got := Static(pipeFS{bundleFS(goodBundle()), "infra/main.tf"}, ModeBundle)
+		requireFinding(t, got, CodeStaticFile, "infra/main.tf")
+	})
 	t.Run("missing_manifest", func(t *testing.T) {
 		fsys := bundleFS(goodBundle())
 		delete(fsys, ManifestName)
@@ -447,3 +467,31 @@ func TestStaticGateModuleSources(t *testing.T) {
 		requireFinding(t, Static(moduleFS(files), ModeModule), CodeStaticFile, "examples/full/main.tf")
 	})
 }
+
+// pipeFS lists name as a regular file but opens it as a named pipe: a file
+// swapped between the listing and the opening.
+type pipeFS struct {
+	fstest.MapFS
+	name string
+}
+
+type pipeFile struct{ fs.File }
+
+type pipeInfo struct{ fs.FileInfo }
+
+func (pipeInfo) Mode() fs.FileMode { return fs.ModeNamedPipe | 0o644 }
+
+func (f pipeFile) Stat() (fs.FileInfo, error) {
+	info, err := f.File.Stat()
+	return pipeInfo{info}, err
+}
+
+func (p pipeFS) Open(name string) (fs.File, error) {
+	f, err := p.MapFS.Open(name)
+	if err != nil || name != p.name {
+		return f, err
+	}
+	return pipeFile{f}, nil
+}
+
+func (p pipeFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(struct{ fs.FS }{p}, name) }

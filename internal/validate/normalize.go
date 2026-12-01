@@ -131,10 +131,59 @@ func parseRaw(source string, raw []byte) ([]loopsdomain.Finding, error) {
 	}
 }
 
-// decodeOne decodes exactly one JSON value, numbers kept as written: only
-// JSON whitespace may follow it (json.Decoder.More would let a "]" through,
-// which Python refuses).
+// Bounds of a raw output, common to Go and Python (obligation (iv), T176):
+// nesting depth and length of a number, checked before any decoding.
+const (
+	maxJSONDepth     = 64
+	maxJSONNumberLen = 100
+)
+
+// withinBounds scans raw outside its strings: a nesting deeper than
+// maxJSONDepth, or a run of number characters longer than maxJSONNumberLen,
+// is refused.
+func withinBounds(raw []byte) bool {
+	depth, run := 0, 0
+	inString, escape := false, false
+	for _, c := range raw {
+		if inString {
+			switch {
+			case escape:
+				escape = false
+			case c == '\\':
+				escape = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		if strings.IndexByte("-+.eE0123456789", c) >= 0 {
+			if run++; run > maxJSONNumberLen {
+				return false
+			}
+			continue
+		}
+		run = 0
+		switch c {
+		case '"':
+			inString = true
+		case '[', '{':
+			if depth++; depth > maxJSONDepth {
+				return false
+			}
+		case ']', '}':
+			depth--
+		}
+	}
+	return true
+}
+
+// decodeOne decodes exactly one JSON value, within the bounds, numbers kept
+// as written: only JSON whitespace may follow it (json.Decoder.More would let
+// a "]" through, which Python refuses).
 func decodeOne(raw []byte) (any, error) {
+	if !withinBounds(raw) {
+		return nil, errShape
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var v any
@@ -216,6 +265,19 @@ func lineOf(v any) int {
 	return int(i)
 }
 
+// intOf returns v as an integer, -1 when it is not one.
+func intOf(v any) int64 {
+	n, ok := v.(json.Number)
+	if !ok {
+		return -1
+	}
+	i, err := strconv.ParseInt(string(n), 10, 64)
+	if err != nil {
+		return -1
+	}
+	return i
+}
+
 // finding builds a finding with every text field escaped and bounded.
 func finding(code, source string, sev loopsdomain.Severity, resource, file string, line int, message string) loopsdomain.Finding {
 	return loopsdomain.Finding{
@@ -261,6 +323,12 @@ func parseTofu(v any) ([]loopsdomain.Finding, error) {
 	diags, err := objects(top["diagnostics"])
 	if err != nil {
 		return nil, err
+	}
+	// Obligation (ix): valid agrees with the error diagnostics.
+	valid, ok := top["valid"].(bool)
+	hasError := slices.ContainsFunc(diags, func(d map[string]any) bool { return text(d, "severity") != "warning" })
+	if !ok || valid == hasError {
+		return nil, errShape
 	}
 	var out []loopsdomain.Finding
 	for _, d := range diags {
@@ -320,11 +388,23 @@ func parseCheckov(v any) ([]loopsdomain.Finding, error) {
 	default:
 		return nil, errShape
 	}
+	if len(reports) == 0 {
+		return nil, errShape
+	}
 	var out []loopsdomain.Finding
 	for _, r := range reports {
 		results, err := object(r["results"], true)
 		if err != nil {
 			return nil, err
+		}
+		// Obligation (ip): a report that parsed everything and analysed
+		// resources.
+		summary, ok := r["summary"].(map[string]any)
+		if !ok || intOf(summary["parsing_errors"]) != 0 || intOf(summary["resource_count"]) <= 0 {
+			return nil, errShape
+		}
+		if pe, err := array(results["parsing_errors"]); err != nil || len(pe) > 0 {
+			return nil, errShape
 		}
 		failed, err := objects(results["failed_checks"])
 		if err != nil {
@@ -360,6 +440,13 @@ func parseTrivy(v any) ([]loopsdomain.Finding, error) {
 	results, err := objects(top["Results"])
 	if err != nil {
 		return nil, err
+	}
+	// Obligation (ip): at least one Terraform result that ran checks.
+	if !slices.ContainsFunc(results, func(res map[string]any) bool {
+		s := sub(res, "MisconfSummary")
+		return text(res, "Type") == "terraform" && intOf(s["Successes"])+intOf(s["Failures"]) > 0
+	}) {
+		return nil, errShape
 	}
 	var out []loopsdomain.Finding
 	for _, res := range results {

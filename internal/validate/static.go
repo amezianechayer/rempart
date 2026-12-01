@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -52,6 +53,7 @@ const (
 const (
 	maxFileBytes = 1 << 20
 	maxFiles     = 4096
+	maxTreeBytes = 64 << 20 // obligation (iz): a total budget for the tree
 )
 
 // The closed lists of D7: literals of this package, under CODEOWNERS; any
@@ -203,6 +205,15 @@ func Judge(fsys fs.FS, m Mode) (Snapshot, []loopsdomain.Finding) {
 		return Snapshot{}, g.findings
 	}
 	entries := g.walk(fsys)
+	// Obligation (ja), T179: a tree without any IaC is refused, never judged
+	// by tools that would find nothing in it.
+	code := kindRootTF
+	if m == ModeModule {
+		code = kindModuleTF
+	}
+	if !slices.ContainsFunc(entries, func(e entry) bool { return e.kind == code }) {
+		g.add(CodeStaticFile, ".", 0, "", "tree without any IaC file")
+	}
 	if m == ModeBundle {
 		g.checkManifest(entries)
 	}
@@ -225,6 +236,7 @@ func Judge(fsys fs.FS, m Mode) (Snapshot, []loopsdomain.Finding) {
 func (g *gate) walk(fsys fs.FS) []entry {
 	var out []entry
 	files := 0
+	var total int64
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
@@ -258,14 +270,20 @@ func (g *gate) walk(fsys fs.FS) []entry {
 			g.add(CodeStaticFile, p, 0, "", "file outside the closed list")
 			return nil
 		}
-		data, err := fs.ReadFile(fsys, p)
+		data, err := readBounded(fsys, p)
 		switch {
-		case err != nil:
-			g.add(CodeStaticFile, p, 0, "", "unreadable file")
-			return nil //nolint:nilerr // the error is a finding of the gate, which returns every violation
-		case len(data) > maxFileBytes:
+		case errors.Is(err, errOverBound):
 			g.add(CodeStaticFile, p, 0, "", "file over its bound")
 			return nil
+		case err != nil:
+			g.add(CodeStaticFile, p, 0, "", "unreadable file, or not a regular file")
+			return nil //nolint:nilerr // the error is a finding of the gate, which returns every violation
+		}
+		if total += int64(len(data)); total > maxTreeBytes {
+			g.add(CodeStaticFile, ".", 0, "", "tree over its bound")
+			return fs.SkipAll
+		}
+		switch {
 		case k != kindChart && !utf8.Valid(data):
 			g.add(CodeStaticFile, p, 0, "", "file not in UTF-8")
 			return nil
@@ -277,6 +295,35 @@ func (g *gate) walk(fsys fs.FS) []entry {
 		g.add(CodeStaticFile, ".", 0, "", "unreadable tree")
 	}
 	return out
+}
+
+// errOverBound marks a file over maxFileBytes.
+var errOverBound = errors.New("file over its bound")
+
+// readBounded opens p, checks on the opened file that it is a regular file
+// (a file swapped for a pipe after the listing is refused) and reads at most
+// maxFileBytes of it (obligation (iz)).
+func readBounded(fsys fs.FS, p string) ([]byte, error) {
+	f, err := fsys.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	if info.Size() > maxFileBytes {
+		return nil, errOverBound
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileBytes {
+		return nil, errOverBound
+	}
+	return data, nil
 }
 
 // classify returns the role of the file at p, kindRefused outside the closed

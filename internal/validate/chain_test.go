@@ -65,8 +65,8 @@ var fakeDefaults = map[string]fakeResult{
 	"tofu init":     {},
 	"tofu validate": {stdout: `{"valid":true,"diagnostics":[]}`},
 	"tflint":        {stdout: `{"issues":[],"errors":[]}`},
-	"checkov":       {stdout: `{"results":{"failed_checks":[]}}`},
-	"trivy":         {stdout: `{"Results":[]}`},
+	"checkov":       {stdout: checkovOK},
+	"trivy":         {stdout: trivyOK},
 }
 
 func (f *fakeRun) run(_ context.Context, s toolexec.Spec) (toolexec.Result, error) {
@@ -188,8 +188,10 @@ func TestChainShortCircuit(t *testing.T) {
 	t.Run("nominal", func(t *testing.T) {
 		f := &fakeRun{}
 		r := run(t, f, fakeToolchain(t, allTools...), goodBundle(), full)
-		if !r.OK || len(r.Findings) != 0 {
-			t.Fatalf("nominal: OK %v, findings %+v", r.OK, r.Findings)
+		// Obligation (iq): plan, policy and equivalence not evaluated, the
+		// report is incomplete and never OK.
+		if r.OK || r.Complete || len(r.Findings) != 0 {
+			t.Fatalf("nominal: OK %v, complete %v, findings %+v; want an incomplete report without finding, not OK", r.OK, r.Complete, r.Findings)
 		}
 		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{
 			vdomain.StageStatic: stOK, vdomain.StageFmt: stOK, vdomain.StageInit: stOK, vdomain.StageValidate: stOK,
@@ -213,8 +215,8 @@ func TestChainShortCircuit(t *testing.T) {
 	t.Run("fmt_not_blocking", func(t *testing.T) {
 		f := &fakeRun{results: map[string]fakeResult{"tofu fmt": {code: 3}}}
 		r := run(t, f, fakeToolchain(t, allTools...), goodBundle(), full)
-		if !hasCode(r, CodeTofuFmt, "tofu", loopsdomain.SeverityLow) || !r.OK || len(f.called()) != 6 {
-			t.Errorf("unformatted: %+v, OK %v, calls %v; want TOFU_FMT low, OK, every tool run", r.Findings, r.OK, f.called())
+		if !hasCode(r, CodeTofuFmt, "tofu", loopsdomain.SeverityLow) || len(r.Findings) != 1 || len(f.called()) != 6 {
+			t.Errorf("unformatted: %+v, calls %v; want TOFU_FMT low only, every tool run", r.Findings, f.called())
 		}
 		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageFmt: stF, vdomain.StageTrivy: stOK})
 	})
@@ -240,6 +242,23 @@ func TestChainShortCircuit(t *testing.T) {
 		}
 		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageValidate: stF, vdomain.StageTflint: stS, vdomain.StageTrivy: stS})
 	})
+	for _, c := range []struct {
+		name   string
+		result fakeResult
+	}{
+		{"validate_exit_0_with_errors", fakeResult{code: 0, stdout: rawTofu}},
+		{"validate_exit_1_without_errors", fakeResult{code: 1, stdout: `{"valid":true,"diagnostics":[]}`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Obligation (ix): the exit code of validate agrees with its output.
+			f := &fakeRun{results: map[string]fakeResult{"tofu validate": c.result}}
+			r := run(t, f, fakeToolchain(t, allTools...), goodBundle(), full)
+			if !hasCode(r, CodeToolOutputInvalid, "tofu", loopsdomain.SeverityCritical) {
+				t.Errorf("%s: %+v, want TOOL_OUTPUT_INVALID", c.name, r.Findings)
+			}
+			wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageValidate: stX, vdomain.StageTflint: stS})
+		})
+	}
 	t.Run("scanner_findings", func(t *testing.T) {
 		f := &fakeRun{results: map[string]fakeResult{"trivy": {stdout: rawTrivy}}}
 		r := run(t, f, fakeToolchain(t, allTools...), goodBundle(), full)
@@ -412,7 +431,7 @@ func TestChainShortCircuit(t *testing.T) {
 		o := chainOptions()
 		o.Mode = ModeModule
 		r, err := Run(context.Background(), fakeToolchain(t, allTools...), moduleFS(goodModule()), o)
-		if err != nil || !r.OK || len(f.called()) != 6 {
+		if err != nil || len(r.Findings) != 0 || len(f.called()) != 6 {
 			t.Errorf("module: %+v, %v, calls %v", r, err, f.called())
 		}
 	})

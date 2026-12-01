@@ -39,6 +39,9 @@ MAX_FINDINGS = 100
 MAX_RUNES = 500
 MAX_LINE = 10_000_000
 INT64 = (-(2**63), 2**63 - 1)
+MAX_JSON_DEPTH = 64       # bornes communes avec le Go (obligation (iv))
+MAX_JSON_NUMBER_LEN = 100
+NUMBER_BYTES = frozenset(b"-+.eE0123456789")
 SURROGATES = re.compile("[\ud800-\udfff]")
 
 
@@ -50,8 +53,40 @@ def _no_constant(name):
     raise Shape(name)
 
 
+def within_bounds(raw: bytes) -> bool:
+    """Profondeur et longueur des nombres hors des chaînes, comme le Go."""
+    depth = run = 0
+    in_string = escape = False
+    for c in raw:
+        if in_string:
+            if escape:
+                escape = False
+            elif c == 0x5C:
+                escape = True
+            elif c == 0x22:
+                in_string = False
+            continue
+        if c in NUMBER_BYTES:
+            run += 1
+            if run > MAX_JSON_NUMBER_LEN:
+                return False
+            continue
+        run = 0
+        if c == 0x22:
+            in_string = True
+        elif c in (0x5B, 0x7B):
+            depth += 1
+            if depth > MAX_JSON_DEPTH:
+                return False
+        elif c in (0x5D, 0x7D):
+            depth -= 1
+    return True
+
+
 def decode_one(raw: bytes):
-    """Une seule valeur JSON, suivie d'espaces JSON seulement, comme le Go."""
+    """Une seule valeur JSON, dans les bornes, suivie d'espaces JSON seulement, comme le Go."""
+    if not within_bounds(raw):
+        raise Shape("bounds")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as e:
@@ -113,6 +148,12 @@ def text(o, key):
     return v if isinstance(v, str) else ""
 
 
+def int_of(v):
+    if isinstance(v, bool) or not isinstance(v, int) or not INT64[0] <= v <= INT64[1]:
+        return -1
+    return v
+
+
 def line_of(v):
     if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > MAX_LINE:
         return 0
@@ -121,8 +162,13 @@ def line_of(v):
 
 def parse_tofu(v):
     top = obj(v)
+    diags = objects(top.get("diagnostics"))
+    valid = top.get("valid")
+    has_error = any(text(d, "severity") != "warning" for d in diags)
+    if not isinstance(valid, bool) or valid == has_error:
+        raise Shape("tofu")  # obligation (ix)
     out = []
-    for d in objects(top.get("diagnostics")):
+    for d in diags:
         if text(d, "severity") == "warning":
             continue
         rng = sub(d, "range")
@@ -153,9 +199,15 @@ def parse_checkov(v):
         reports = objects(v)
     else:
         raise Shape("checkov")
+    if not reports:
+        raise Shape("checkov")
     out = []
     for r in reports:
         results = obj(r.get("results"), lenient=True)
+        summary = r.get("summary")
+        if (not isinstance(summary, dict) or int_of(summary.get("parsing_errors")) != 0
+                or int_of(summary.get("resource_count")) <= 0 or arr(results.get("parsing_errors"))):
+            raise Shape("checkov")  # obligation (ip)
         for c in objects(results.get("failed_checks")):
             sev = "medium"  # Checkov sans clé de plateforme ne donne aucune sévérité
             if c.get("severity") is not None:
@@ -169,8 +221,13 @@ def parse_checkov(v):
 
 def parse_trivy(v):
     top = obj(v)
+    results = objects(top.get("Results"))
+    if not any(text(res, "Type") == "terraform"
+               and int_of(sub(res, "MisconfSummary").get("Successes")) + int_of(sub(res, "MisconfSummary").get("Failures")) > 0
+               for res in results):
+        raise Shape("trivy")  # obligation (ip)
     out = []
-    for res in objects(top.get("Results")):
+    for res in results:
         for m in objects(res.get("Misconfigurations")):
             if text(m, "Status") == "PASS":
                 continue

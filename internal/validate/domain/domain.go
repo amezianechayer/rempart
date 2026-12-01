@@ -47,14 +47,17 @@ type StageResult struct {
 
 // Report is the outcome of the chain: the most severe findings (at most
 // MaxFindings), the number omitted, the fingerprint and the score of all of
-// them, and the stages. Excepted lists the findings covered by a central
-// exception (D16), out of OK and of the fingerprint.
+// them, and the stages. Complete tells that every stage the run asked for was
+// evaluated (cost aside, Q6 of M3); OK requires it (obligation (iq)).
+// Excepted lists the findings covered by a central exception (D16), out of OK
+// and of the fingerprint.
 type Report struct {
 	Findings     []loopsdomain.Finding `json:"findings"`
 	Omitted      int                   `json:"omitted"`
 	Fingerprint  string                `json:"fingerprint"`
 	Score        int                   `json:"score"`
 	OK           bool                  `json:"ok"`
+	Complete     bool                  `json:"complete"`
 	Stages       []StageResult         `json:"stages"`
 	BundleSHA256 string                `json:"bundle_sha256,omitempty"`
 	Excepted     []loopsdomain.Finding `json:"excepted,omitempty"`

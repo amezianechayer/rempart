@@ -95,14 +95,22 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 }
 
 // StaticReport is the report of the static gate alone (rempart check
-// --static).
+// --static): complete for its scope, the gate.
 func StaticReport(static []loopsdomain.Finding) vdomain.Report {
 	return withStages(static, []vdomain.StageResult{{Stage: vdomain.StageStatic, Status: statusOf(static, false)}})
 }
 
+// requiredStages are the stages without which a report is never complete
+// (obligation (iq), T174): the cost stays not evaluated in M3 (Q6).
+var requiredStages = []vdomain.Stage{vdomain.StagePlan, vdomain.StagePolicy, vdomain.StageEquivalence}
+
 func withStages(all []loopsdomain.Finding, stages []vdomain.StageResult) vdomain.Report {
 	r := newReport(all)
 	r.Stages = stages
+	r.Complete = !slices.ContainsFunc(stages, func(s vdomain.StageResult) bool {
+		return s.Status == vdomain.StatusNotEvaluated && slices.Contains(requiredStages, s.Stage)
+	})
+	r.OK = r.OK && r.Complete
 	return r
 }
 
@@ -233,7 +241,7 @@ func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso
 		rest(vdomain.StageValidate)
 		return stages, all, true, ctx.Err()
 	}
-	if result(vdomain.StageValidate, rr.run("tofu", []string{"validate", "-json", "-no-color"}, tc.tofuEnv(), true, []int{0, 1}, "tofu"), "tofu") {
+	if result(vdomain.StageValidate, rr.validate(), "tofu") {
 		rest(vdomain.StageTflint)
 		return stages, all, true, ctx.Err()
 	}
@@ -381,6 +389,20 @@ func (rr rootRun) run(tool string, args, env []string, writeData bool, okCodes [
 		}
 	}
 	return stageOutcome{findings: f, code: res.ExitCode}
+}
+
+// validate runs tofu validate -json: its exit code agrees with its output, 1
+// with an error diagnostic, 0 without (obligation (ix)).
+func (rr rootRun) validate() stageOutcome {
+	out := rr.run("tofu", []string{"validate", "-json", "-no-color"}, rr.tc.tofuEnv(), true, []int{0, 1}, "tofu")
+	if out.failed {
+		return out
+	}
+	hasError := slices.ContainsFunc(out.findings, func(f loopsdomain.Finding) bool { return f.Code == CodeTofuValidate })
+	if hasError != (out.code == 1) {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, "tofu", "exit code of validate against its output")}, failed: true}
+	}
+	return out
 }
 
 // fmt runs tofu fmt -check: 0 formatted, 3 unformatted (TOFU_FMT, low, not
