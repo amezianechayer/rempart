@@ -172,6 +172,12 @@ func installWheel(wheel string, w lockWheel, site *os.Root, b *budget) error
 - **Durées** : extraction de 9169 fichiers (191 Mio) d'une mineure en 0,9 s (Python ; borne de 5 s respectée) ; Checkov 3.4.5 avec `-I -B` sous isolation complète, Landlock ABI 7 et filtre seccomp : 3,8 à 4,2 s par racine, code 1 avec ses findings, aucun `__pycache__` écrit. `-B` est retenu sans amendement.
 - **Options réseau** (`--help` de 3.4.5) : `--bc-api-key`, `--prisma-api-url`, `--repo-id`, `--skip-results-upload`, `--use-enforcement-rules`, `--external-checks-git`, `--external-modules-download-path` ; aucune n'est passée, et `--download-external-modules false` est ajouté (D6). L'espace réseau vide reste la barrière.
 
+## Écarts de mise en œuvre (M3-T03c, 2026-12-01)
+- **Interface** : `pythonRoot = "/"` (racine de l'arbre lu) au lieu de `pythonBin = "/usr/bin"`, D3 contrôlant aussi `/usr/lib/python3.<m>` ; même règle : remplacée dans les tests du paquet seulement.
+- **D7** : la cohérence entre code de sortie et sortie est portée par la chaîne (`rootRun.checkov`), comme pour `tofu validate` ; le décodeur et sa parité Python sont inchangés.
+- **Vérification 9** : `TestCheckovInstallMatchesPip` exclut aussi `RECORD` (réécrit par pip) et `share/` (schéma `data`, jamais extrait selon l'écart de la tâche 0).
+- **D3, rapport** : la mineure n'est pas encore portée par le rapport ; obligation (jb) de `docs/STATUS.md`.
+
 ## Questions à l'humain
 1. Option (b), roues décompressées par Rempart à chaque chargement, plutôt que (a) venv installé par pip ? Recommandation : **oui**.
 2. Interpréteur du système non épinglé, accepté s'il appartient à root ou à l'uid effectif et n'est inscriptible ni par le groupe ni par les autres, copié et haché au chargement (T181) ? Recommandation : **oui**.
