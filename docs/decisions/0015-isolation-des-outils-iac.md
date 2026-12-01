@@ -659,3 +659,72 @@ Puis :
 - **Critère 8** : modifié dans le commit de M3-T02b (test à part `TestIaCToolsScriptPlantedLink`) ; l'acceptation de cet amendement acquitte cette modification.
 - Les mentions des « 11 `TestIsolation*` » (fiche de M3-T02b, T157 ci-dessus) se lisent « 18 ».
 - **Ordre** : `TestIsolationKeysBySerial` d'abord, rouge (lien par numéro et lecture d'une clé du lanceur, avec témoin), puis le filtre, puis les critères 1 à 11 rejoués.
+
+## Amendement 2 (accepté sur le principe par l'humain le 2026-12-01)
+
+- Statut : principe accepté par l'humain le 2026-12-01 (« Uid hôte dédié ») ; texte rédigé le même jour par `architect`, choix détaillés à confirmer (questions en fin de section). Solde l'obligation (hw) de `docs/STATUS.md`, menace T163. Échéance : avant M3-T08.
+- **D3 amendé** : lanceur d'euid 0, l'uid et le gid internes 1000 sont associés à un uid et un gid hôtes dédiés non nuls, jamais au kuid ni au kgid 0. Lanceur non root : inchangé (1000 associé à l'euid et à l'egid du lanceur, `setgroups` refusé).
+- **Constat complémentaire** : en root, l'outil hérite aussi de l'egid 0 et des groupes supplémentaires du lanceur, que `setgroups` refusé ne permet pas de vider (F2 ; selon le `/etc/group` de l'image, par exemple `adm`, `disk` et `wheel` sous Alpine). L'amendement les retire.
+
+### A2.1. Uid et gid hôtes dédiés
+- **Retenu** : une constante de `toolexec`, uid = gid = 2000000000 (`dedicatedHostID`), qu'aucune variable ne change (T162). Elle est hors des plages que documente systemd (dynamique 61184 à 65519, conteneurs 524288 à 1879048191, « foreign » à partir de 2147352576), au-dessus de `SUB_UID_MAX` par défaut de shadow (600100000) et sous 2^31.
+- **Écartés** :
+  - 65532 : `nonroot` des images distroless et Chainguard, donc uid des processus de nombreux conteneurs dans l'espace utilisateur de l'hôte ;
+  - 65534 (`nobody`) : partagé par des démons et par l'écrasement NFS, et confondu avec l'uid de débordement qui marque, vu de l'outil, un inode dont le propriétaire n'est pas associé ;
+  - plage de `/etc/subuid` d'un compte dédié : propre, mais à configurer sur chaque hôte, session neuve comprise ; reste une option de l'ADR de déploiement de M4.
+- **Refus d'un id employé** (à la sonde, lanceur root seulement ; sinon niveau vide, raison fixe, échec fermé), par une fonction pure `hostIDFree`, testée sans privilège :
+  - uid absent de `/etc/passwd` et des plages de `/etc/subuid` ; gid absent de `/etc/group` et de `/etc/subgid` ;
+  - aucun processus du même espace utilisateur que le lanceur (même `/proc/<pid>/ns/user`) ne porte l'uid ou le gid dans l'une des quatre valeurs de `Uid:` ou `Gid:` de son `status` ; les outils d'autres lanceurs, dans leurs propres espaces, sont admis ;
+  - uid et gid présents dans `/proc/self/uid_map` et `gid_map` du lanceur : un root dans un espace de 65536 ids (pod `hostUsers: false`, Podman sans privilège) échoue fermé et doit tourner non root.
+- **Lancement** (`launch`) : correspondances `1000 2000000000 1`, `Credential{Uid: 1000, Gid: 1000, Groups: []uint32{}}` et `GidMappingsEnableSetgroups: true`, pour que l'assistant vide ses groupes. `setgroups` ouvert ne sert à rien à l'outil, sans `CAP_SETGID` et sans espace imbriqué.
+
+### A2.2. Ce que l'outil lit et écrit
+Sous l'uid dédié, ni l'outil ni l'assistant ne lisent les répertoires 0700 et fichiers 0500 ou 0400 du lanceur root : leurs capacités, propres à leur espace, ne valent pas sur un inode dont le propriétaire n'y est pas associé. Les montages de D5 échoueraient dès la traversée.
+
+| Option | T159 | T161 | T163 |
+|---|---|---|---|
+| (i) groupe dédié en lecture, `chown` des seuls répertoires inscriptibles | inchangée, `tree/` reste en lecture seule | faible : modes posés par le lanceur, aucun appel système nouveau | fermée : l'outil ne possède que `data/`, `HOME`, `TMPDIR` |
+| (ii) montages idmappés (`open_tree`, `mount_setattr` avec `MOUNT_ATTR_IDMAP`) | inchangée | forte : descripteurs de montage passés à l'assistant, `CAP_SYS_ADMIN` de l'hôte, support propre à chaque système de fichiers (tmpfs depuis 6.3), impossible sans root, donc deux mécanismes | non fermée : l'outil paraît propriétaire des entrées, et ce qu'il crée dans `data/` appartient à root sur le disque |
+| (iii) copies préparées | inchangée | faible, mais copie par le lanceur seul, l'assistant ne lisant pas les sources | fermée, au prix d'une copie par exécution (297 Mio pour Checkov) |
+
+**Retenu : (i)**, lanceur root seulement :
+- lecture : `tree/` et son contenu, `path/` et la copie privée passent au groupe dédié, droits du propriétaire recopiés sur le groupe, jamais l'écriture (0750, 0550, 0640, 0440), par `toolexec.ShareReadOnly(dir string) error` sur des descripteurs ouverts sans suivre de lien (`os.Root`, `Fchown`, `Fchmod`), appelée par `NewWorkspace`, `WriteFile` et `LoadToolchain` ;
+- traversée : `rempart-ws-*`, `rempart-tool-*`, `rempart-probe-*` et `rempart-toolchain-*` en 0710 au groupe dédié ; jamais de droit pour les autres, qui ouvrirait les arbres des tenants aux comptes de l'hôte ;
+- écriture : `data/` dès sa création, `HOME` et `TMPDIR` de l'exécution à l'uid et au gid dédiés, en 0700 ; le lanceur n'y entre qu'après la fin de l'espace PID, par `os.Root` sans suivre de lien ((ii), (ij)) ;
+- D11 : en root, une entrée de `Spec.ReadOnly` doit aussi être au groupe dédié avec `g+rx`, sinon `ErrSpec` ;
+- règle `chown-confined` : `os.Chown`, `os.Lchown`, `syscall.Chown`, `Fchown`, `Lchown` et `Fchownat` refusés hors de `toolexec`.
+
+### A2.3. Mesures du prototype (tâche 0, jetable, dans la session en uid 0 ; valeurs ajoutées en tableau sous cette section)
+- M1 : l'assistant démarre avec `Credential` et les correspondances dédiées, garde ses trois capacités ambiantes, `Groups:` vide ; `Pdeathsig` tient après le changement d'uid (lanceur tué, outil mort) ;
+- M2 : `/proc/self/exe` exécuté sous l'uid dédié, pour le binaire installé et pour celui de `go test` ;
+- M3 : montages de D5 réussis à travers les ancêtres en 0710 ;
+- M4 : chaîne réelle (`tofu init`, `validate`, `plan`, tflint et ses plugins, Trivy, Checkov) aux codes de la section « Mesure du prototype » ;
+- M5 : vus de l'outil, `/dev/null`, l'entrée standard, un fichier de `tree/` et un de la copie privée appartiennent à 65534, et leurs `chmod` sont refusés sans Landlock ;
+- M6 : dans un espace utilisateur de 65536 ids, `Probe` rend un niveau vide ; 2000000000 absent des comptes et des processus de la session.
+
+### A2.4. Vérifications
+1. En root : `REMPART_REQUIRE_SANDBOX=1 go test ./internal/validate/toolexec/ -run '^TestIsolation(Credentials|HostOwnership)$' -v 2>&1 | grep -Ec -- '^--- PASS: TestIsolation(Credentials|HostOwnership) '` : `2`.
+   - `TestIsolationCredentials`, test modifié à déclarer : en root, `uid_map` et `gid_map` à `1000 2000000000 1`, `Groups:` vide, `setgroups` à `allow` ; hors root, les valeurs d'avant ;
+   - `TestIsolationHostOwnership`, nouveau, avec et sans Landlock, sauté hors root (raison fixe) : propriétaire 65534 vu de l'outil pour `/dev/null`, l'entrée standard, `tree/` et la copie privée, `chmod` refusés ; écriture réussie dans `data/`, `HOME` et `TMPDIR`, fichier vu par le lanceur à l'uid 2000000000.
+2. Critère 1 de A1.2, expression complétée de `HostOwnership`, en root : `19`.
+3. Critère 4 de A1.2 (uid 65534) : la première commande rend la valeur consignée dans `docs/STATUS.md` au début de la tâche ; la seconde, `TestIsolationHostOwnership` ajouté aux sauts admis, rend `0`.
+4. En root comme sans privilège : `go test ./internal/validate/... ./internal/archtest/ -run '^Test(DedicatedHostIDCollision|ShareReadOnly|LoadToolchainSharedReadOnly|ChownConfined)$' -v 2>&1 | grep -Ec -- '^--- PASS: Test(DedicatedHostIDCollision|ShareReadOnly|LoadToolchainSharedReadOnly|ChownConfined) '` : `4`.
+5. En root, avec les outils : critère 7 de cet ADR ; `go run ./cmd/rempart check --json internal/validate/testdata/good | jq -e '.isolation.level == "full"'` : `true`.
+6. `make -f Makefile verify-quick; echo rc=$?` : `rc=0`.
+
+### A2.5. Tâches (cycle tests puis impl chacune), avant M3-T08 ; menace ; questions
+0. Prototype et mesures M1 à M6 ; réponses aux questions ci-dessous.
+1. `hostIDFree` et sonde : `TestDedicatedHostIDCollision` (compte, groupe, plage subuid, processus du même espace refusés ; processus d'un autre espace admis ; id non associé refusé).
+2. `ShareReadOnly`, modes de `Workspace` et des répertoires éphémères, contrôle de D11, règle `chown-confined` : `TestShareReadOnly` (lien jamais suivi, aucune écriture de groupe, sans effet hors root), `TestChownConfined`.
+3. Lancement dédié : `TestIsolationCredentials` modifié et `TestIsolationHostOwnership`, rouges en root avant le code ; aides de test passées par `ShareReadOnly` (tests modifiés, à déclarer).
+4. Copie privée partagée par `LoadToolchain` : `TestLoadToolchainSharedReadOnly` ; vérification 5.
+5. `docs/SETUP.md` (lancement en root admis) ; T157 (résidu root retiré), T161 (modes et `chown` du lanceur), T163 fermée, T182 proposée ; (hw) soldée ; revue `security-reviewer`, PASS exigé.
+
+| # | Menace | Cat. | Atténuations | Vérification |
+|---|---|---|---|---|
+| T182 | Uid hôte dédié partagé avec un processus de l'hôte : lecture de l'environnement et de la mémoire de l'outil, voire injection (même kuid, F1) ; quota de processus commun | I, T, E | Refus à la sonde (A2.1) ; constante hors des plages usuelles. Résidus : comptes hors fichiers (LDAP, sssd), processus hors de l'espace PID du lanceur | `TestDedicatedHostIDCollision` |
+
+Questions à l'humain (recommandation : oui à chacune) :
+1. Constante 2000000000, non configurable, plutôt qu'une plage `/etc/subuid` ?
+2. Lanceur root dans un espace utilisateur restreint : échec fermé, le worker tourne alors non root ?
+3. `setgroups` ouvert dans l'espace de l'outil sous lanceur root, pour vider les groupes de l'assistant ?
