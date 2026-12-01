@@ -1,0 +1,293 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://rempart.dev/schemas/policy/iac-input-v1.json",
+  "title": "Rempart iac policy input v1",
+  "description": "Entrée du pack iac (ADR 0014 D9) : faits typés par ressource du plan, sans texte libre ni valeur d'étiquette. Passé au vérificateur de types d'OPA.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "context",
+    "resources"
+  ],
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "exposed_lb_security_groups",
+        "api_sources",
+        "required_tags"
+      ],
+      "properties": {
+        "exposed_lb_security_groups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.\\[\\]\"-]{1,512}$"
+          }
+        },
+        "api_sources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]{2,45}/[0-9]{1,3}$"
+          }
+        },
+        "required_tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:/=+@-]{1,128}$"
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/resource"
+      }
+    }
+  },
+  "definitions": {
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cidrs",
+        "from_port",
+        "to_port",
+        "protocol"
+      ],
+      "properties": {
+        "cidrs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]{2,45}/[0-9]{1,3}$"
+          }
+        },
+        "from_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "to_port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "all",
+            "icmp",
+            "tcp",
+            "udp"
+          ]
+        }
+      }
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "address",
+        "type",
+        "kind",
+        "cloud",
+        "refs",
+        "taggable",
+        "tag_keys",
+        "ingress"
+      ],
+      "properties": {
+        "address": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.\\[\\]\"-]{1,512}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "aws_cloudwatch_log_group",
+            "aws_customer_gateway",
+            "aws_ebs_volume",
+            "aws_eip",
+            "aws_eks_access_entry",
+            "aws_eks_access_policy_association",
+            "aws_eks_addon",
+            "aws_eks_cluster",
+            "aws_eks_node_group",
+            "aws_flow_log",
+            "aws_iam_instance_profile",
+            "aws_iam_openid_connect_provider",
+            "aws_iam_policy",
+            "aws_iam_role",
+            "aws_iam_role_policy",
+            "aws_iam_role_policy_attachment",
+            "aws_iam_user",
+            "aws_instance",
+            "aws_internet_gateway",
+            "aws_kms_alias",
+            "aws_kms_key",
+            "aws_launch_template",
+            "aws_lb",
+            "aws_lb_listener",
+            "aws_lb_target_group",
+            "aws_lb_target_group_attachment",
+            "aws_nat_gateway",
+            "aws_route",
+            "aws_route_table",
+            "aws_route_table_association",
+            "aws_security_group",
+            "aws_security_group_rule",
+            "aws_subnet",
+            "aws_vpc",
+            "aws_vpc_security_group_egress_rule",
+            "aws_vpc_security_group_ingress_rule",
+            "aws_vpn_connection",
+            "aws_vpn_gateway",
+            "aws_vpn_gateway_route_propagation",
+            "azurerm_key_vault",
+            "azurerm_key_vault_key",
+            "azurerm_kubernetes_cluster",
+            "azurerm_kubernetes_cluster_node_pool",
+            "azurerm_linux_virtual_machine",
+            "azurerm_local_network_gateway",
+            "azurerm_log_analytics_workspace",
+            "azurerm_managed_disk",
+            "azurerm_monitor_diagnostic_setting",
+            "azurerm_network_interface",
+            "azurerm_network_security_group",
+            "azurerm_network_security_rule",
+            "azurerm_network_watcher",
+            "azurerm_network_watcher_flow_log",
+            "azurerm_public_ip",
+            "azurerm_resource_group",
+            "azurerm_role_assignment",
+            "azurerm_subnet",
+            "azurerm_subnet_network_security_group_association",
+            "azurerm_user_assigned_identity",
+            "azurerm_virtual_network",
+            "azurerm_virtual_network_gateway",
+            "azurerm_virtual_network_gateway_connection",
+            "helm_release"
+          ]
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "assoc",
+            "cluster",
+            "cluster_access",
+            "cluster_addon",
+            "diagnostic",
+            "disk",
+            "firewall",
+            "firewall_rule",
+            "flow_log",
+            "flow_log_host",
+            "gateway",
+            "group",
+            "iam_attachment",
+            "iam_policy",
+            "iam_provider",
+            "iam_role",
+            "iam_user",
+            "key",
+            "key_alias",
+            "key_vault",
+            "lb",
+            "lb_listener",
+            "lb_target",
+            "log_group",
+            "network",
+            "nic",
+            "node_pool",
+            "public_ip",
+            "release",
+            "route",
+            "route_table",
+            "subnet",
+            "vm",
+            "vm_template",
+            "vpn"
+          ]
+        },
+        "cloud": {
+          "type": "string",
+          "enum": [
+            "aws",
+            "azure",
+            "kubernetes"
+          ]
+        },
+        "refs": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.\\[\\]\"-]{1,512}$"
+            }
+          }
+        },
+        "taggable": {
+          "type": "boolean"
+        },
+        "tag_keys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:/=+@-]{1,128}$"
+          }
+        },
+        "ingress": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ingress"
+          }
+        },
+        "public_endpoint": {
+          "type": "boolean"
+        },
+        "public_cidrs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F:.]{2,45}/[0-9]{1,3}$"
+          }
+        },
+        "audit_log": {
+          "type": "boolean"
+        },
+        "local_accounts_disabled": {
+          "type": "boolean"
+        },
+        "encrypted": {
+          "type": "boolean"
+        },
+        "key_rotation": {
+          "type": "boolean"
+        },
+        "public_ip": {
+          "type": "boolean"
+        },
+        "allow_any_action": {
+          "type": "boolean"
+        },
+        "allow_any_resource": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

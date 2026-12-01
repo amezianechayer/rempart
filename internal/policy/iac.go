@@ -1,0 +1,664 @@
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/amezianechayer/rempart/internal/plan"
+)
+
+// Input of the iac pack (ADR 0014 D9, decision 2 of docs/plans/M3-T03b):
+// typed facts per resource of a plan, never the plan itself, never free text.
+
+// ErrIaCInput is a plan or a context NewIaCInput cannot turn into facts.
+// Fixed reasons: never a value of the plan.
+var ErrIaCInput = errors.New("policy: invalid iac input")
+
+func iacErr(reason string) error { return fmt.Errorf("%w: %s", ErrIaCInput, reason) }
+
+// IaCContext are the facts of the graph the plan does not carry: the
+// security groups of an exposed load balancer, the sources admitted to the
+// API of a cluster, the required tag keys.
+type IaCContext struct {
+	ExposedLBSecurityGroups []string `json:"exposed_lb_security_groups"`
+	APISources              []string `json:"api_sources"`
+	RequiredTags            []string `json:"required_tags"`
+}
+
+// IaCInput is the whole input of the iac pack, serialized to
+// schemas/policy/iac-input-v1.json.
+type IaCInput struct {
+	Version   string        `json:"version"`
+	Context   IaCContext    `json:"context"`
+	Resources []IaCResource `json:"resources"`
+}
+
+// IngressRule is one inbound rule: sources as CIDR, a port range, a protocol
+// (tcp, udp, icmp, all).
+type IngressRule struct {
+	CIDRs    []string `json:"cidrs"`
+	FromPort int      `json:"from_port"`
+	ToPort   int      `json:"to_port"`
+	Protocol string   `json:"protocol"`
+}
+
+// IaCResource are the facts of one resource. A fact absent from the plan, or
+// unknown at plan time, takes its least safe value.
+type IaCResource struct {
+	Address               string              `json:"address"`
+	Type                  string              `json:"type"`
+	Kind                  string              `json:"kind"`
+	Cloud                 string              `json:"cloud"`
+	Refs                  map[string][]string `json:"refs"`
+	Taggable              bool                `json:"taggable"`
+	TagKeys               []string            `json:"tag_keys"`
+	Ingress               []IngressRule       `json:"ingress"`
+	PublicEndpoint        *bool               `json:"public_endpoint,omitempty"`
+	PublicCIDRs           []string            `json:"public_cidrs,omitempty"`
+	AuditLog              *bool               `json:"audit_log,omitempty"`
+	LocalAccountsDisabled *bool               `json:"local_accounts_disabled,omitempty"`
+	Encrypted             *bool               `json:"encrypted,omitempty"`
+	KeyRotation           *bool               `json:"key_rotation,omitempty"`
+	PublicIP              *bool               `json:"public_ip,omitempty"`
+	AllowAnyAction        *bool               `json:"allow_any_action,omitempty"`
+	AllowAnyResource      *bool               `json:"allow_any_resource,omitempty"`
+}
+
+var (
+	addressRe = regexp.MustCompile(`^[A-Za-z0-9_.\[\]"-]{1,512}$`)
+	tagKeyRe  = regexp.MustCompile(`^[A-Za-z0-9_.:/=+@-]{1,128}$`)
+	attrRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	anyIPv4   = "0.0.0.0/0"
+)
+
+// extractor turns the facts of one type.
+type extractor struct {
+	kind, cloud string
+	taggable    bool
+	facts       func(r plan.Resource, out *IaCResource)
+}
+
+func b(v bool) *bool { return &v }
+
+// extractors is the closed list of the types of the modules of M3 (ADR 0014
+// D9): a type outside it refuses the plan.
+var extractors = map[string]extractor{
+	// AWS network
+	"aws_vpc":                             {kind: "network", cloud: "aws", taggable: true},
+	"aws_subnet":                          {kind: "subnet", cloud: "aws", taggable: true},
+	"aws_internet_gateway":                {kind: "gateway", cloud: "aws", taggable: true},
+	"aws_nat_gateway":                     {kind: "gateway", cloud: "aws", taggable: true},
+	"aws_route_table":                     {kind: "route_table", cloud: "aws", taggable: true},
+	"aws_route_table_association":         {kind: "assoc", cloud: "aws"},
+	"aws_route":                           {kind: "route", cloud: "aws"},
+	"aws_eip":                             {kind: "public_ip", cloud: "aws", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.PublicIP = b(true) }},
+	"aws_security_group":                  {kind: "firewall", cloud: "aws", taggable: true, facts: awsSecurityGroup},
+	"aws_vpc_security_group_ingress_rule": {kind: "firewall_rule", cloud: "aws", taggable: true, facts: awsIngressRule},
+	"aws_vpc_security_group_egress_rule":  {kind: "firewall_rule", cloud: "aws", taggable: true},
+	"aws_security_group_rule":             {kind: "firewall_rule", cloud: "aws", facts: awsSecurityGroupRule},
+	"aws_flow_log":                        {kind: "flow_log", cloud: "aws", taggable: true},
+	"aws_vpn_gateway":                     {kind: "vpn", cloud: "aws", taggable: true},
+	"aws_customer_gateway":                {kind: "vpn", cloud: "aws", taggable: true},
+	"aws_vpn_connection":                  {kind: "vpn", cloud: "aws", taggable: true},
+	"aws_vpn_gateway_route_propagation":   {kind: "vpn", cloud: "aws"},
+	"aws_lb":                              {kind: "lb", cloud: "aws", taggable: true},
+	"aws_lb_listener":                     {kind: "lb_listener", cloud: "aws", taggable: true},
+	"aws_lb_target_group":                 {kind: "lb_target", cloud: "aws", taggable: true},
+	"aws_lb_target_group_attachment":      {kind: "assoc", cloud: "aws"},
+	// AWS keys, logs, identities, compute
+	"aws_kms_key":                       {kind: "key", cloud: "aws", taggable: true, facts: func(r plan.Resource, o *IaCResource) { o.KeyRotation = b(boolAt(r, "enable_key_rotation") == yes) }},
+	"aws_kms_alias":                     {kind: "key_alias", cloud: "aws"},
+	"aws_cloudwatch_log_group":          {kind: "log_group", cloud: "aws", taggable: true},
+	"aws_iam_role":                      {kind: "iam_role", cloud: "aws", taggable: true, facts: awsIAMRole},
+	"aws_iam_policy":                    {kind: "iam_policy", cloud: "aws", taggable: true, facts: awsIAMPolicy},
+	"aws_iam_role_policy":               {kind: "iam_policy", cloud: "aws", facts: awsIAMPolicy},
+	"aws_iam_role_policy_attachment":    {kind: "iam_attachment", cloud: "aws"},
+	"aws_iam_instance_profile":          {kind: "iam_role", cloud: "aws", taggable: true},
+	"aws_iam_openid_connect_provider":   {kind: "iam_provider", cloud: "aws", taggable: true},
+	"aws_iam_user":                      {kind: "iam_user", cloud: "aws", taggable: true},
+	"aws_eks_cluster":                   {kind: "cluster", cloud: "aws", taggable: true, facts: awsEKS},
+	"aws_eks_node_group":                {kind: "node_pool", cloud: "aws", taggable: true},
+	"aws_eks_addon":                     {kind: "cluster_addon", cloud: "aws", taggable: true},
+	"aws_eks_access_entry":              {kind: "cluster_access", cloud: "aws", taggable: true},
+	"aws_eks_access_policy_association": {kind: "cluster_access", cloud: "aws"},
+	"aws_instance":                      {kind: "vm", cloud: "aws", taggable: true, facts: awsInstance},
+	"aws_ebs_volume":                    {kind: "disk", cloud: "aws", taggable: true, facts: func(r plan.Resource, o *IaCResource) { o.Encrypted = b(boolAt(r, "encrypted") == yes) }},
+	"aws_launch_template":               {kind: "vm_template", cloud: "aws", taggable: true},
+	// Azure
+	"azurerm_resource_group":                            {kind: "group", cloud: "azure", taggable: true},
+	"azurerm_virtual_network":                           {kind: "network", cloud: "azure", taggable: true},
+	"azurerm_subnet":                                    {kind: "subnet", cloud: "azure"},
+	"azurerm_network_security_group":                    {kind: "firewall", cloud: "azure", taggable: true, facts: azureNSG},
+	"azurerm_network_security_rule":                     {kind: "firewall_rule", cloud: "azure", facts: azureNSGRule},
+	"azurerm_subnet_network_security_group_association": {kind: "assoc", cloud: "azure"},
+	"azurerm_network_watcher":                           {kind: "flow_log_host", cloud: "azure", taggable: true},
+	"azurerm_network_watcher_flow_log":                  {kind: "flow_log", cloud: "azure", taggable: true},
+	"azurerm_public_ip":                                 {kind: "public_ip", cloud: "azure", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.PublicIP = b(true) }},
+	"azurerm_network_interface":                         {kind: "nic", cloud: "azure", taggable: true, facts: azureNIC},
+	"azurerm_linux_virtual_machine":                     {kind: "vm", cloud: "azure", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.Encrypted = b(true); o.PublicIP = b(false) }},
+	"azurerm_managed_disk":                              {kind: "disk", cloud: "azure", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.Encrypted = b(true) }},
+	"azurerm_kubernetes_cluster":                        {kind: "cluster", cloud: "azure", taggable: true, facts: azureAKS},
+	"azurerm_kubernetes_cluster_node_pool":              {kind: "node_pool", cloud: "azure", taggable: true},
+	"azurerm_key_vault":                                 {kind: "key_vault", cloud: "azure", taggable: true},
+	"azurerm_key_vault_key":                             {kind: "key", cloud: "azure", taggable: true, facts: func(r plan.Resource, o *IaCResource) { o.KeyRotation = b(len(listAt(r, "rotation_policy")) > 0) }},
+	"azurerm_log_analytics_workspace":                   {kind: "log_group", cloud: "azure", taggable: true},
+	"azurerm_monitor_diagnostic_setting":                {kind: "diagnostic", cloud: "azure", facts: azureDiagnostic},
+	"azurerm_user_assigned_identity":                    {kind: "iam_role", cloud: "azure", taggable: true},
+	"azurerm_role_assignment":                           {kind: "iam_attachment", cloud: "azure"},
+	"azurerm_virtual_network_gateway":                   {kind: "vpn", cloud: "azure", taggable: true},
+	"azurerm_local_network_gateway":                     {kind: "vpn", cloud: "azure", taggable: true},
+	"azurerm_virtual_network_gateway_connection":        {kind: "vpn", cloud: "azure", taggable: true},
+	// Kubernetes, through helm
+	"helm_release": {kind: "release", cloud: "kubernetes"},
+}
+
+// IaCKinds is the closed list of the kinds of the extractors, sorted.
+func IaCKinds() []string {
+	set := map[string]bool{}
+	for _, e := range extractors {
+		set[e.kind] = true
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// NewIaCInput turns a decoded plan and its context into the input of the
+// iac pack. Resources of mode data and deposed objects are skipped (they
+// create nothing); every other resource needs an extractor.
+func NewIaCInput(p plan.Plan, c IaCContext) (IaCInput, error) {
+	ctx, err := checkIaCContext(c)
+	if err != nil {
+		return IaCInput{}, err
+	}
+	in := IaCInput{Version: "1", Context: ctx, Resources: []IaCResource{}}
+	for _, r := range p.Resources {
+		if r.Mode != plan.ModeManaged || r.Deposed != "" || slices.Equal(r.Actions, []plan.Action{plan.ActionDelete}) {
+			continue
+		}
+		e, ok := extractors[r.Type]
+		if !ok {
+			return IaCInput{}, iacErr("resource type without extractor")
+		}
+		if !addressRe.MatchString(r.Address) {
+			return IaCInput{}, iacErr("resource address")
+		}
+		out := IaCResource{Address: r.Address, Type: r.Type, Kind: e.kind, Cloud: e.cloud, Taggable: e.taggable, Refs: map[string][]string{}, TagKeys: []string{}, Ingress: []IngressRule{}}
+		for attr, refs := range r.References {
+			if !attrRe.MatchString(attr) {
+				continue
+			}
+			var keep []string
+			for _, a := range refs {
+				if addressRe.MatchString(a) {
+					keep = append(keep, a)
+				}
+			}
+			if len(keep) > 0 {
+				out.Refs[attr] = keep
+			}
+		}
+		if e.taggable {
+			out.TagKeys = tagKeys(r)
+		}
+		if e.facts != nil {
+			e.facts(r, &out)
+		}
+		for i := range out.Ingress {
+			slices.Sort(out.Ingress[i].CIDRs)
+			out.Ingress[i].CIDRs = slices.Compact(out.Ingress[i].CIDRs)
+		}
+		in.Resources = append(in.Resources, out)
+	}
+	return in, nil
+}
+
+func checkIaCContext(c IaCContext) (IaCContext, error) {
+	out := IaCContext{ExposedLBSecurityGroups: []string{}, APISources: []string{}, RequiredTags: []string{}}
+	for _, a := range c.ExposedLBSecurityGroups {
+		if !addressRe.MatchString(a) {
+			return IaCContext{}, iacErr("context address")
+		}
+		out.ExposedLBSecurityGroups = append(out.ExposedLBSecurityGroups, a)
+	}
+	for _, s := range c.APISources {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return IaCContext{}, iacErr("context CIDR")
+		}
+		out.APISources = append(out.APISources, p.Masked().String())
+	}
+	for _, k := range c.RequiredTags {
+		if !tagKeyRe.MatchString(k) {
+			return IaCContext{}, iacErr("context tag key")
+		}
+		out.RequiredTags = append(out.RequiredTags, k)
+	}
+	for _, l := range [][]string{out.ExposedLBSecurityGroups, out.APISources, out.RequiredTags} {
+		slices.Sort(l)
+	}
+	out.ExposedLBSecurityGroups = slices.Compact(out.ExposedLBSecurityGroups)
+	out.APISources = slices.Compact(out.APISources)
+	out.RequiredTags = slices.Compact(out.RequiredTags)
+	return out, nil
+}
+
+// tri is a value of the plan: known true, known false, or absent or unknown.
+type tri int
+
+const (
+	unknown tri = iota
+	yes
+	no
+)
+
+// unknownAt reports whether any part of the attribute is unknown at plan
+// time (after_unknown mirrors the value: a true leaf is unknown).
+func unknownAt(r plan.Resource, attr string) bool {
+	return unknownPath(r.AfterUnknown, attr)
+}
+
+// unknownPath follows path in an after_unknown tree, through every element
+// of a list, and reports whether a true leaf lies at or under it.
+func unknownPath(v any, path ...string) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case []any:
+		return slices.ContainsFunc(x, func(e any) bool { return unknownPath(e, path...) })
+	case map[string]any:
+		if len(path) == 0 {
+			for _, e := range x {
+				if unknownPath(e) {
+					return true
+				}
+			}
+			return false
+		}
+		return unknownPath(x[path[0]], path[1:]...)
+	}
+	return false
+}
+
+func boolAt(r plan.Resource, attr string) tri {
+	if unknownAt(r, attr) {
+		return unknown
+	}
+	switch r.After[attr] {
+	case true:
+		return yes
+	case false:
+		return no
+	}
+	return unknown
+}
+
+func boolIn(m map[string]any, attr string) tri {
+	switch m[attr] {
+	case true:
+		return yes
+	case false:
+		return no
+	}
+	return unknown
+}
+
+func listAt(r plan.Resource, attr string) []any {
+	l, _ := r.After[attr].([]any)
+	return l
+}
+
+func firstObject(r plan.Resource, attr string) map[string]any {
+	l := listAt(r, attr)
+	if len(l) == 0 {
+		return nil
+	}
+	m, _ := l[0].(map[string]any)
+	return m
+}
+
+func stringsIn(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case []any:
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case string:
+		out = append(out, x)
+	}
+	return out
+}
+
+func intIn(m map[string]any, attr string) (int, bool) {
+	switch x := m[attr].(type) {
+	case json.Number:
+		n, err := strconv.Atoi(x.String())
+		return n, err == nil
+	case float64:
+		return int(x), x == float64(int(x))
+	}
+	return 0, false
+}
+
+// tagKeys are the keys of tags_all (default tags included) or of tags; keys
+// outside the grammar are dropped, values never read.
+func tagKeys(r plan.Resource) []string {
+	tags, ok := r.After["tags_all"].(map[string]any)
+	if !ok || unknownAt(r, "tags_all") {
+		tags, _ = r.After["tags"].(map[string]any)
+	}
+	keys := []string{}
+	for k := range tags {
+		if tagKeyRe.MatchString(k) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// cidrs canonicalizes CIDR sources; a source outside the grammar becomes
+// the whole Internet (least safe).
+func cidrs(raw []string) []string {
+	out := []string{}
+	for _, s := range raw {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked().String())
+			continue
+		}
+		if a, err := netip.ParseAddr(s); err == nil {
+			out = append(out, netip.PrefixFrom(a, a.BitLen()).String())
+			continue
+		}
+		out = append(out, anyIPv4)
+	}
+	return out
+}
+
+func protocolOf(p string) string {
+	switch strings.ToLower(p) {
+	case "tcp", "6":
+		return "tcp"
+	case "udp", "17":
+		return "udp"
+	case "icmp", "1", "icmpv6", "58":
+		return "icmp"
+	}
+	return "all"
+}
+
+// portRange reads from_port and to_port; absent or unknown is every port.
+func portRange(m map[string]any, from, to string) (int, int) {
+	f, okF := intIn(m, from)
+	t, okT := intIn(m, to)
+	if !okF || !okT || f < 0 || t > 65535 || f > t {
+		return 0, 65535
+	}
+	if f == 0 && t == 0 {
+		return 0, 65535 // protocol -1 or all ports
+	}
+	return f, t
+}
+
+func awsSecurityGroup(r plan.Resource, o *IaCResource) {
+	if unknownAt(r, "ingress") {
+		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
+		return
+	}
+	for _, x := range listAt(r, "ingress") {
+		m, _ := x.(map[string]any)
+		src := append(stringsIn(m["cidr_blocks"]), stringsIn(m["ipv6_cidr_blocks"])...)
+		if len(src) == 0 {
+			continue // security groups or prefix lists only: no Internet source
+		}
+		f, t := portRange(m, "from_port", "to_port")
+		proto, _ := m["protocol"].(string)
+		o.Ingress = append(o.Ingress, IngressRule{CIDRs: cidrs(src), FromPort: f, ToPort: t, Protocol: protocolOf(proto)})
+	}
+}
+
+func awsIngressRule(r plan.Resource, o *IaCResource) {
+	m := r.After
+	var src []string
+	for _, attr := range []string{"cidr_ipv4", "cidr_ipv6"} {
+		if unknownAt(r, attr) {
+			src = append(src, anyIPv4)
+		} else if s, ok := m[attr].(string); ok && s != "" {
+			src = append(src, s)
+		}
+	}
+	if len(src) == 0 {
+		return
+	}
+	f, t := portRange(m, "from_port", "to_port")
+	proto, _ := m["ip_protocol"].(string)
+	o.Ingress = append(o.Ingress, IngressRule{CIDRs: cidrs(src), FromPort: f, ToPort: t, Protocol: protocolOf(proto)})
+}
+
+func awsSecurityGroupRule(r plan.Resource, o *IaCResource) {
+	if typ, _ := r.After["type"].(string); typ != "ingress" {
+		return
+	}
+	src := append(stringsIn(r.After["cidr_blocks"]), stringsIn(r.After["ipv6_cidr_blocks"])...)
+	if unknownAt(r, "cidr_blocks") {
+		src = append(src, anyIPv4)
+	}
+	if len(src) == 0 {
+		return
+	}
+	f, t := portRange(r.After, "from_port", "to_port")
+	proto, _ := r.After["protocol"].(string)
+	o.Ingress = append(o.Ingress, IngressRule{CIDRs: cidrs(src), FromPort: f, ToPort: t, Protocol: protocolOf(proto)})
+}
+
+func awsEKS(r plan.Resource, o *IaCResource) {
+	vpc := firstObject(r, "vpc_config")
+	public := unknownPath(r.AfterUnknown, "vpc_config", "endpoint_public_access") || vpc == nil || boolIn(vpc, "endpoint_public_access") != no
+	o.PublicEndpoint = b(public)
+	if public {
+		src := stringsIn(vpc["public_access_cidrs"])
+		if unknownPath(r.AfterUnknown, "vpc_config", "public_access_cidrs") || len(src) == 0 {
+			src = []string{anyIPv4}
+		}
+		o.PublicCIDRs = cidrs(src)
+	}
+	audit := !unknownAt(r, "enabled_cluster_log_types") && slices.Contains(stringsIn(r.After["enabled_cluster_log_types"]), "audit")
+	o.AuditLog = b(audit)
+}
+
+func awsInstance(r plan.Resource, o *IaCResource) {
+	o.PublicIP = b(boolAt(r, "associate_public_ip_address") != no)
+	root := firstObject(r, "root_block_device")
+	o.Encrypted = b(!unknownPath(r.AfterUnknown, "root_block_device", "encrypted") && root != nil && boolIn(root, "encrypted") == yes)
+}
+
+// policyWildcards reduces an IAM policy document to two facts: an Allow on
+// any action, an Allow on any resource. A document unknown or unreadable is
+// both (least safe).
+func policyWildcards(doc string, known bool) (anyAction, anyResource bool) {
+	if !known {
+		return true, true
+	}
+	var d struct {
+		Statement json.RawMessage `json:"Statement"`
+	}
+	if json.Unmarshal([]byte(doc), &d) != nil {
+		return true, true
+	}
+	var stmts []map[string]any
+	if json.Unmarshal(d.Statement, &stmts) != nil {
+		var one map[string]any
+		if json.Unmarshal(d.Statement, &one) != nil {
+			return true, true
+		}
+		stmts = []map[string]any{one}
+	}
+	for _, s := range stmts {
+		if s["Effect"] != "Allow" {
+			continue
+		}
+		if _, ok := s["NotAction"]; ok || slices.ContainsFunc(stringsIn(s["Action"]), func(a string) bool { return a == "*" || a == "*:*" }) {
+			anyAction = true
+		}
+		if _, ok := s["NotResource"]; ok || slices.Contains(stringsIn(s["Resource"]), "*") {
+			anyResource = true
+		}
+	}
+	return anyAction, anyResource
+}
+
+func awsIAMPolicy(r plan.Resource, o *IaCResource) {
+	doc, ok := r.After["policy"].(string)
+	a, res := policyWildcards(doc, ok && !unknownAt(r, "policy"))
+	o.AllowAnyAction, o.AllowAnyResource = b(a), b(res)
+}
+
+func awsIAMRole(r plan.Resource, o *IaCResource) {
+	anyA, anyR := false, false
+	if unknownAt(r, "inline_policy") {
+		anyA, anyR = true, true
+	}
+	for _, x := range listAt(r, "inline_policy") {
+		m, _ := x.(map[string]any)
+		doc, ok := m["policy"].(string)
+		a, res := policyWildcards(doc, ok)
+		anyA, anyR = anyA || a, anyR || res
+	}
+	o.AllowAnyAction, o.AllowAnyResource = b(anyA), b(anyR)
+}
+
+// azurePrefixes maps Azure sources to CIDR: Internet, * and Any are the
+// whole Internet; the private service tags are dropped; any other tag is the
+// whole Internet (least safe).
+func azurePrefixes(raw []string) []string {
+	var out []string
+	for _, s := range raw {
+		switch s {
+		case "*", "Internet", "Any", "any":
+			out = append(out, anyIPv4)
+		case "VirtualNetwork", "AzureLoadBalancer":
+		default:
+			out = append(out, s)
+		}
+	}
+	return cidrs(out)
+}
+
+func azurePorts(m map[string]any) [][2]int {
+	ranges := stringsIn(m["destination_port_range"])
+	ranges = append(ranges, stringsIn(m["destination_port_ranges"])...)
+	if len(ranges) == 0 {
+		return [][2]int{{0, 65535}}
+	}
+	var out [][2]int
+	for _, p := range ranges {
+		if p == "*" || p == "" {
+			out = append(out, [2]int{0, 65535})
+			continue
+		}
+		lo, hi, isRange := strings.Cut(p, "-")
+		f, err1 := strconv.Atoi(lo)
+		t := f
+		var err2 error
+		if isRange {
+			t, err2 = strconv.Atoi(hi)
+		}
+		if err1 != nil || err2 != nil || f < 0 || t > 65535 || f > t {
+			out = append(out, [2]int{0, 65535})
+			continue
+		}
+		out = append(out, [2]int{f, t})
+	}
+	return out
+}
+
+func azureRule(m map[string]any) []IngressRule {
+	if m["direction"] != "Inbound" || m["access"] != "Allow" {
+		return nil
+	}
+	src := stringsIn(m["source_address_prefix"])
+	src = append(src, stringsIn(m["source_address_prefixes"])...)
+	c := azurePrefixes(src)
+	if len(c) == 0 {
+		return nil
+	}
+	proto, _ := m["protocol"].(string)
+	var out []IngressRule
+	for _, pr := range azurePorts(m) {
+		out = append(out, IngressRule{CIDRs: c, FromPort: pr[0], ToPort: pr[1], Protocol: protocolOf(proto)})
+	}
+	return out
+}
+
+func azureNSGRule(r plan.Resource, o *IaCResource) {
+	if unknownAt(r, "source_address_prefix") || unknownAt(r, "source_address_prefixes") {
+		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
+		return
+	}
+	o.Ingress = append(o.Ingress, azureRule(r.After)...)
+}
+
+func azureNSG(r plan.Resource, o *IaCResource) {
+	if unknownAt(r, "security_rule") {
+		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
+		return
+	}
+	for _, x := range listAt(r, "security_rule") {
+		m, _ := x.(map[string]any)
+		o.Ingress = append(o.Ingress, azureRule(m)...)
+	}
+}
+
+func azureNIC(r plan.Resource, o *IaCResource) {
+	public := unknownAt(r, "ip_configuration") || len(r.References["ip_configuration"]) > 0 && slices.ContainsFunc(r.References["ip_configuration"], func(a string) bool {
+		return strings.Contains(a, "azurerm_public_ip.")
+	})
+	for _, x := range listAt(r, "ip_configuration") {
+		m, _ := x.(map[string]any)
+		if id, ok := m["public_ip_address_id"].(string); ok && id != "" {
+			public = true
+		}
+	}
+	o.PublicIP = b(public)
+}
+
+func azureAKS(r plan.Resource, o *IaCResource) {
+	o.LocalAccountsDisabled = b(boolAt(r, "local_account_disabled") == yes)
+	public := boolAt(r, "private_cluster_enabled") != yes
+	o.PublicEndpoint = b(public)
+	if public {
+		var src []string
+		if prof := firstObject(r, "api_server_access_profile"); prof != nil && !unknownAt(r, "api_server_access_profile") {
+			src = stringsIn(prof["authorized_ip_ranges"])
+		}
+		if len(src) == 0 {
+			src = []string{anyIPv4}
+		}
+		o.PublicCIDRs = cidrs(src)
+	}
+}
+
+// azureDiagnostic: audit_log when an enabled log category is a Kubernetes
+// audit category (the cluster joins it through refs).
+func azureDiagnostic(r plan.Resource, o *IaCResource) {
+	audit := false
+	for _, x := range listAt(r, "enabled_log") {
+		m, _ := x.(map[string]any)
+		if c, _ := m["category"].(string); c == "kube-audit" || c == "kube-audit-admin" {
+			audit = true
+		}
+	}
+	o.AuditLog = b(audit && !unknownAt(r, "enabled_log"))
+}

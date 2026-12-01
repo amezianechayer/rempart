@@ -13,7 +13,7 @@ import (
 
 // FS holds the schemas, read-only, compiled into the binary.
 //
-//go:embed intent/v1.json intent/draft-v1.json graph/v1.json policy/design-input-v1.json threat/v1.json
+//go:embed intent/v1.json intent/draft-v1.json graph/v1.json policy/design-input-v1.json policy/iac-input-v1.json threat/v1.json
 var FS embed.FS
 
 // Paths of the schemas inside FS.
@@ -24,6 +24,8 @@ const (
 	// PolicyDesignInput is the input of the design policies (ADR 0011 D3, D5),
 	// draft-07 for the type checker of OPA.
 	PolicyDesignInput = "policy/design-input-v1.json"
+	// PolicyIaCInput is the input of the iac pack (ADR 0014 D9), draft-07.
+	PolicyIaCInput = "policy/iac-input-v1.json"
 	// ThreatModel and ThreatDelta are the documents of the threat model
 	// (ADR 0010 D11), two fragments of one file.
 	ThreatModel = "threat/v1.json#/$defs/model"
@@ -48,6 +50,7 @@ var compiled = map[string]func() (*jsonschema.Schema, error){
 	IntentDraft:       sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(IntentDraft) }),
 	Graph:             sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(Graph) }),
 	PolicyDesignInput: sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(PolicyDesignInput) }),
+	PolicyIaCInput:    sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(PolicyIaCInput) }),
 	ThreatModel:       sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(ThreatModel) }),
 	ThreatDelta:       sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(ThreatDelta) }),
 }

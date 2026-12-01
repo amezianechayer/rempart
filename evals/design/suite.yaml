@@ -4,6 +4,7 @@ target: design
 watch:
   - internal/graph/**
   - internal/design/**
+  - internal/plan/**
   - internal/policy/**
   - internal/threat/**
   - internal/loops/l2/**
