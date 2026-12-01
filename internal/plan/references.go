@@ -1,0 +1,155 @@
+package plan
+
+import (
+	"encoding/json"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// References between resources (decision 1 of the plan of M3-T03b): read
+// from the references lists of configuration only, never from a value.
+
+var (
+	// resourceRefRe is a reference to a resource, as OpenTofu lists it next
+	// to its attribute forms: type.name or data.type.name.
+	resourceRefRe = regexp.MustCompile(`^(data\.)?[a-z][a-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
+	// notResource are the prefixes of references that name no resource.
+	notResource = []string{"var.", "local.", "module.", "path.", "each.", "count.", "self.", "terraform."}
+	callNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
+	instanceRe  = regexp.MustCompile(`\[[^\[\]]*\]`)
+)
+
+const maxModuleDepth = 16
+
+type configModule struct {
+	Resources   []configResource      `json:"resources"`
+	ModuleCalls map[string]configCall `json:"module_calls"`
+}
+
+type configCall struct {
+	Module *configModule `json:"module"`
+}
+
+type configResource struct {
+	Address     string                     `json:"address"`
+	Expressions map[string]json.RawMessage `json:"expressions"`
+}
+
+// configReferences maps the configuration address of each resource (module
+// path without instance keys, then type.name) to its references by
+// top-level attribute.
+func configReferences(raw json.RawMessage) (map[string]map[string][]string, error) {
+	out := map[string]map[string][]string{}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	var cfg struct {
+		RootModule *configModule `json:"root_module"`
+	}
+	if json.Unmarshal(raw, &cfg) != nil {
+		return nil, invalid("configuration")
+	}
+	if cfg.RootModule == nil {
+		return out, nil
+	}
+	if err := walkModule(*cfg.RootModule, "", 0, out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func walkModule(m configModule, prefix string, depth int, out map[string]map[string][]string) error {
+	if depth > maxModuleDepth {
+		return invalid("modules nested too deep")
+	}
+	for _, r := range m.Resources {
+		if !resourceRefRe.MatchString(r.Address) {
+			return invalid("configuration resource address")
+		}
+		refs := map[string][]string{}
+		for attr, expr := range r.Expressions {
+			set := map[string]bool{}
+			if err := collect(expr, prefix, set, 0); err != nil {
+				return err
+			}
+			if len(set) > 0 {
+				refs[attr] = slices.Sorted(maps.Keys(set))
+			}
+		}
+		out[prefix+r.Address] = refs
+	}
+	for name, call := range m.ModuleCalls {
+		if !callNameRe.MatchString(name) {
+			return invalid("module call name")
+		}
+		if call.Module == nil {
+			continue
+		}
+		if err := walkModule(*call.Module, prefix+"module."+name+".", depth+1, out); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// collect gathers, anywhere in an expression, the resource references of
+// its references lists.
+func collect(raw json.RawMessage, prefix string, set map[string]bool, depth int) error {
+	if depth > maxDepth {
+		return invalid("expression nested too deep")
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	switch {
+	case strings.HasPrefix(trimmed, "["):
+		var items []json.RawMessage
+		if json.Unmarshal(raw, &items) != nil {
+			return invalid("expression")
+		}
+		for _, it := range items {
+			if err := collect(it, prefix, set, depth+1); err != nil {
+				return err
+			}
+		}
+	case strings.HasPrefix(trimmed, "{"):
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(raw, &obj) != nil {
+			return invalid("expression")
+		}
+		for k, v := range obj {
+			if k == "constant_value" {
+				continue
+			}
+			if k == "references" {
+				var refs []string
+				if json.Unmarshal(v, &refs) != nil {
+					return invalid("references not strings")
+				}
+				for _, ref := range refs {
+					if resourceRefRe.MatchString(ref) && !slices.ContainsFunc(notResource, func(p string) bool { return strings.HasPrefix(ref, p) }) {
+						set[prefix+ref] = true
+					}
+				}
+				continue
+			}
+			if err := collect(v, prefix, set, depth+1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// configAddress is the configuration address of a resource of the plan: its
+// module path without instance keys, then (data.)type.name.
+func configAddress(r Resource) string {
+	addr := r.Type + "." + r.Name
+	if r.Mode == ModeData {
+		addr = "data." + addr
+	}
+	if r.ModuleAddress != "" {
+		addr = instanceRe.ReplaceAllString(r.ModuleAddress, "") + "." + addr
+	}
+	return addr
+}

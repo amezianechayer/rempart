@@ -163,3 +163,97 @@ func tooMany(t *testing.T) []byte {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+// TestPlanReferences proves decision 1 of the plan of M3-T03b: each resource
+// carries, by top-level attribute, the addresses of the resources it
+// references, read from the references lists of configuration only (root
+// module and module calls, prefixed by the module path), never from a value;
+// variables, locals, module outputs and paths are not resources.
+func TestPlanReferences(t *testing.T) {
+	p, err := Decode(marshal(t, probePlan(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAddr := map[string]Resource{}
+	for _, r := range p.Resources {
+		byAddr[r.Address] = r
+	}
+	eks := byAddr["aws_eks_cluster.c"].References
+	for attr, want := range map[string][]string{
+		"role_arn":          {"aws_iam_role.eks"},
+		"vpc_config":        {"aws_subnet.a", "aws_subnet.b"},
+		"encryption_config": {"aws_kms_key.k"},
+	} {
+		if !slices.Equal(eks[attr], want) {
+			t.Errorf("aws_eks_cluster.c %s = %q, want %q", attr, eks[attr], want)
+		}
+	}
+	if got := byAddr["aws_subnet.a"].References["vpc_id"]; !slices.Equal(got, []string{"aws_vpc.v"}) {
+		t.Errorf("aws_subnet.a vpc_id = %q, want aws_vpc.v", got)
+	}
+	if refs := byAddr["aws_vpc.v"].References; len(refs) != 0 {
+		t.Errorf("aws_vpc.v references %v, want none", refs)
+	}
+
+	// A module call, with an instance key: the references inside the module
+	// are prefixed by its path; non-resource references are dropped.
+	m := probePlan(t)
+	r := change0(m)
+	r["module_address"], r["index"], r["address"] = "module.net[0]", 0, "module.net[0].aws_eks_cluster.c[0]"
+	cfg, _ := m["configuration"].(map[string]any)
+	cfg["root_module"] = map[string]any{
+		"resources": []any{},
+		"module_calls": map[string]any{"net": map[string]any{
+			"source": "./modules/net",
+			"module": map[string]any{"resources": []any{map[string]any{
+				"address": "aws_eks_cluster.c", "mode": "managed", "type": "aws_eks_cluster", "name": "c",
+				"expressions": map[string]any{
+					"role_arn":   map[string]any{"references": []any{"aws_iam_role.eks.arn", "aws_iam_role.eks"}},
+					"name":       map[string]any{"references": []any{"var.name", "local.x", "module.child.out", "path.module", "each.key", "count.index"}},
+					"vpc_config": []any{map[string]any{"subnet_ids": map[string]any{"references": []any{"data.aws_subnet.s.id", "data.aws_subnet.s"}}}},
+				},
+			}}},
+		}},
+	}
+	p, err = Decode(marshal(t, m))
+	if err != nil {
+		t.Fatalf("Decode with a module call: %v", err)
+	}
+	var mod Resource
+	for _, x := range p.Resources {
+		if x.Address == "module.net[0].aws_eks_cluster.c[0]" {
+			mod = x
+		}
+	}
+	if !slices.Equal(mod.References["role_arn"], []string{"module.net.aws_iam_role.eks"}) ||
+		!slices.Equal(mod.References["vpc_config"], []string{"module.net.data.aws_subnet.s"}) || len(mod.References["name"]) != 0 {
+		t.Errorf("module resource references %v", mod.References)
+	}
+
+	for name, mutate := range map[string]func(m map[string]any){
+		"configuration_not_object": func(m map[string]any) { m["configuration"] = []any{} },
+		"resources_not_array": func(m map[string]any) {
+			cfg, _ := m["configuration"].(map[string]any)
+			cfg["root_module"] = map[string]any{"resources": map[string]any{}}
+		},
+		"reference_not_string": func(m map[string]any) {
+			cfg, _ := m["configuration"].(map[string]any)
+			cfg["root_module"] = map[string]any{"resources": []any{map[string]any{
+				"address": "aws_vpc.v", "mode": "managed", "type": "aws_vpc", "name": "v",
+				"expressions": map[string]any{"x": map[string]any{"references": []any{1}}},
+			}}}
+		},
+		"module_name_invalid": func(m map[string]any) {
+			cfg, _ := m["configuration"].(map[string]any)
+			cfg["root_module"] = map[string]any{"module_calls": map[string]any{"a b": map[string]any{"module": map[string]any{}}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := probePlan(t)
+			mutate(m)
+			if _, err := Decode(marshal(t, m)); !errors.Is(err, ErrPlanInvalid) {
+				t.Fatalf("Decode = %v, want ErrPlanInvalid", err)
+			}
+		})
+	}
+}

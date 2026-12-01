@@ -72,6 +72,10 @@ type Resource struct {
 	Actions       []Action
 	After         map[string]any
 	AfterUnknown  map[string]any
+	// References maps a top-level attribute to the addresses of the
+	// resources it references, from configuration (decision 1 of the plan
+	// of M3-T03b): sorted, without attribute or instance key.
+	References map[string][]string
 }
 
 var (
@@ -141,12 +145,17 @@ func Decode(b []byte) (Plan, error) {
 	if len(changes) > MaxResources {
 		return Plan{}, invalid("too many resources")
 	}
+	refs, err := configReferences(top["configuration"])
+	if err != nil {
+		return Plan{}, err
+	}
 	seen := map[string]bool{}
 	for _, raw := range changes {
 		r, err := decodeResource(raw)
 		if err != nil {
 			return Plan{}, err
 		}
+		r.References = refs[configAddress(r)]
 		key := r.Address + "\x00" + r.Deposed
 		if seen[key] {
 			return Plan{}, invalid("address repeated")
