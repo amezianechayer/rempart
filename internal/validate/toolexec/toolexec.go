@@ -49,14 +49,15 @@ type Tool struct{ Name, Version, Path, SHA256 string }
 // TFLINT_PLUGIN_DIR) is under an entry of ReadOnly (ADR 0015 D11). The tool
 // runs in the tree of Workspace, read-only; WriteData makes data/ writable
 // (OpenTofu runs only); ReadOnly lists extra read-only directories of the
-// tree of the tool (the private copy of the toolchain).
+// tree of the tool (the private copy of the toolchain), each a PrivateDir
+// token (obligation (ig)).
 type Spec struct {
 	Tool                 Tool
 	Args                 []string
 	Workspace            *Workspace
 	Env                  []string
 	WriteData            bool
-	ReadOnly             []string
+	ReadOnly             []PrivateDir
 	Timeout              time.Duration
 	MaxStdout, MaxStderr int64
 }
@@ -100,6 +101,47 @@ func removeTree(p string) error {
 		return nil
 	})
 	return os.RemoveAll(p)
+}
+
+// PrivateDir is a directory this process created for read-only use by the
+// tools (obligation (ig)): the only form of an entry of Spec.ReadOnly. Its
+// path is unexported: outside this package, a PrivateDir comes from
+// NewPrivateDir only, a fresh private directory of the temporary directory,
+// never /home, /run or another workspace.
+type PrivateDir struct{ path string }
+
+// NewPrivateDir creates a private directory, 0700, rempart-private-* in the
+// temporary directory.
+func NewPrivateDir() (PrivateDir, error) {
+	if err := tempDirChecked(); err != nil {
+		return PrivateDir{}, err
+	}
+	p, err := os.MkdirTemp("", "rempart-private-")
+	if err != nil {
+		return PrivateDir{}, fmt.Errorf("toolexec: private directory: %w", err)
+	}
+	return PrivateDir{path: p}, nil
+}
+
+// Path is the absolute path of the directory, empty for the zero token.
+func (d PrivateDir) Path() string { return d.path }
+
+// Remove removes the directory and its content, sealed directories
+// included; a no-op on the zero token.
+func (d PrivateDir) Remove() error {
+	if d.path == "" {
+		return nil
+	}
+	return removeTree(d.path)
+}
+
+// readOnlyPaths are the paths of the entries of Spec.ReadOnly.
+func readOnlyPaths(s Spec) []string {
+	out := make([]string, 0, len(s.ReadOnly))
+	for _, d := range s.ReadOnly {
+		out = append(out, d.path)
+	}
+	return out
 }
 
 // NewWorkspace creates an empty private workspace.
@@ -307,7 +349,7 @@ func check(s Spec) error {
 	// ADR 0015 D11, obligation (hr): a path the environment names is under a
 	// read-only entry; tofu runs with its CLI configuration, always.
 	for _, k := range []string{"TF_CLI_CONFIG_FILE", "TFLINT_PLUGIN_DIR"} {
-		if v, ok := vars[k]; ok && !under(v, s.ReadOnly) {
+		if v, ok := vars[k]; ok && !under(v, readOnlyPaths(s)) {
 			return invalid("path of the environment outside the read-only entries")
 		}
 	}
@@ -338,8 +380,11 @@ func under(p string, roots []string) bool {
 func checkReadOnly(s Spec) error {
 	tmp := filepath.Clean(os.TempDir())
 	base := s.Workspace.base
-	for i, p := range s.ReadOnly {
+	paths := readOnlyPaths(s)
+	for i, p := range paths {
 		switch {
+		case p == "":
+			return invalid("read-only entry not minted by NewPrivateDir")
 		case !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" || p == tmp || isSystemPath(p):
 			return invalid("read-only entry")
 		case base == p || strings.HasPrefix(base, p+"/") || strings.HasPrefix(p, base+"/"):
@@ -349,7 +394,7 @@ func checkReadOnly(s Spec) error {
 		if err != nil || !info.IsDir() || !ownedPrivate(info, 0o022) {
 			return invalid("read-only entry not a private directory")
 		}
-		for j, q := range s.ReadOnly {
+		for j, q := range paths {
 			if i != j && (p == q || strings.HasPrefix(q, p+"/")) {
 				return invalid("read-only entries overlap")
 			}
@@ -446,7 +491,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	}, s.Env...)
 	cfg := helperConfig{
 		Root: root, Tool: s.Tool.Path, Args: append([]string{s.Tool.Path}, s.Args...), Env: env,
-		Tree: s.Workspace.Dir(), PathDir: s.Workspace.pathDir(), Home: home, Tmp: tmp, ReadOnly: s.ReadOnly,
+		Tree: s.Workspace.Dir(), PathDir: s.Workspace.pathDir(), Home: home, Tmp: tmp, ReadOnly: readOnlyPaths(s),
 	}
 	if s.WriteData {
 		cfg.Data = s.Workspace.DataDir()

@@ -111,6 +111,7 @@ type Toolchain struct {
 	tools     map[string]toolexec.Tool
 	providers map[string]lockProvider
 	private   string
+	dir       toolexec.PrivateDir // the token of private (obligation (ig))
 }
 
 func parseLock(lock []byte) (lockFile, error) {
@@ -319,11 +320,14 @@ func LoadToolchain(lock []byte, cacheDir string) (*Toolchain, error) {
 	if err != nil {
 		return nil, err
 	}
-	private, err := os.MkdirTemp("", "rempart-toolchain-")
+	// The private copy is a PrivateDir token (obligation (ig)): the one
+	// read-only entry of every run.
+	dir, err := toolexec.NewPrivateDir()
 	if err != nil {
 		return nil, fmt.Errorf("validate: private directory: %w", err)
 	}
-	tc := &Toolchain{tools: map[string]toolexec.Tool{}, providers: map[string]lockProvider{}, private: private}
+	private := dir.Path()
+	tc := &Toolchain{tools: map[string]toolexec.Tool{}, providers: map[string]lockProvider{}, private: private, dir: dir}
 	fail := func(err error) (*Toolchain, error) {
 		_ = tc.Close()
 		return nil, err
@@ -424,11 +428,11 @@ func (tc *Toolchain) Tool(name string) (toolexec.Tool, bool) {
 
 // ReadOnlyRoots is the private copy (binaries, plugins, mirror, CLI
 // configuration), for toolexec.Spec.ReadOnly (ADR 0015 D11).
-func (tc *Toolchain) ReadOnlyRoots() []string {
-	if tc == nil {
+func (tc *Toolchain) ReadOnlyRoots() []toolexec.PrivateDir {
+	if tc == nil || tc.dir.Path() == "" {
 		return nil
 	}
-	return []string{tc.private}
+	return []toolexec.PrivateDir{tc.dir}
 }
 
 // cliConfigPath is the CLI configuration of OpenTofu in the private copy.
@@ -487,15 +491,10 @@ func (tc *Toolchain) Close() error {
 	if tc == nil || tc.private == "" {
 		return nil
 	}
-	// The site-packages of Checkov is sealed (directories 0500): each
-	// directory is given back to its owner first, links never followed.
-	_ = filepath.WalkDir(tc.private, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: the private directory this process created with os.MkdirTemp.
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700) //nolint:gosec // G302: a directory of the private copy, given back before its removal.
-		}
-		return nil
-	})
-	return os.RemoveAll(tc.private) //nolint:gosec // G703: the private directory this process created with os.MkdirTemp.
+	if tc.dir.Path() != "" {
+		return tc.dir.Remove() // sealed directories of Checkov given back first
+	}
+	return os.RemoveAll(tc.private) //nolint:gosec // G703: the private directory of a toolchain built by hand (tests).
 }
 
 // tflintConfig is the tflint configuration of the lock: each ruleset by its

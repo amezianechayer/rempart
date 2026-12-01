@@ -72,7 +72,7 @@ var probeSources = map[string]string{
 type probe struct {
 	ws  *toolexec.Workspace
 	env []string
-	ro  []string
+	ro  []toolexec.PrivateDir
 }
 
 // probeRoot copies testdata/probe/<name> to a fresh workspace and writes its
@@ -85,18 +85,30 @@ func probeRoot(t *testing.T, tc *Toolchain, name string) probe {
 
 // probeRootMirror is probeRoot on another mirror, with its own CLI
 // configuration, both read-only for tofu.
-func probeRootMirror(t *testing.T, tc *Toolchain, name, mirror string) probe {
+func probeRootMirror(t *testing.T, tc *Toolchain, name string, mirror toolexec.PrivateDir) probe {
 	t.Helper()
 	ws := probeTree(t, tc, name)
-	cfg, err := TofuCLIConfig(mirror)
+	cfg, err := TofuCLIConfig(mirror.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(cfgDir, "mirror.tfrc"), cfg, 0o400); err != nil {
+	cfgDir := privateDir(t)
+	if err := os.WriteFile(filepath.Join(cfgDir.Path(), "mirror.tfrc"), cfg, 0o400); err != nil {
 		t.Fatal(err)
 	}
-	return probe{ws: ws, env: []string{"TF_CLI_CONFIG_FILE=" + filepath.Join(cfgDir, "mirror.tfrc"), "CHECKPOINT_DISABLE=1", "TF_IN_AUTOMATION=1"}, ro: []string{cfgDir, mirror}}
+	return probe{ws: ws, env: []string{"TF_CLI_CONFIG_FILE=" + filepath.Join(cfgDir.Path(), "mirror.tfrc"), "CHECKPOINT_DISABLE=1", "TF_IN_AUTOMATION=1"}, ro: []toolexec.PrivateDir{cfgDir, mirror}}
+}
+
+// privateDir is a read-only entry for a tool (obligation (ig)), removed at
+// the end of the test.
+func privateDir(t *testing.T) toolexec.PrivateDir {
+	t.Helper()
+	d, err := toolexec.NewPrivateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Remove() })
+	return d
 }
 
 func probeTree(t *testing.T, tc *Toolchain, name string) *toolexec.Workspace {
@@ -212,7 +224,8 @@ func TestOfflineInitFromMirror(t *testing.T) {
 // where a lock file with zh hashes only let the planted package in.
 func TestOfflineInitRefusesPlantedPackage(t *testing.T) {
 	tc := loadRepoToolchain(t)
-	mirror := t.TempDir()
+	mirrorDir := privateDir(t)
+	mirror := mirrorDir.Path()
 	const helm = "registry.opentofu.org/hashicorp/helm"
 	zipName := "terraform-provider-helm_3.3.0_linux_amd64.zip"
 	b, err := os.ReadFile(filepath.Join(tc.MirrorDir(), filepath.FromSlash(helm), zipName))
@@ -229,7 +242,7 @@ func TestOfflineInitRefusesPlantedPackage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(planted, "terraform-provider-helm_v3.3.0_x5"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306,G703: the planted fake provider.
 		t.Fatal(err)
 	}
-	p := probeRootMirror(t, tc, "helm", mirror)
+	p := probeRootMirror(t, tc, "helm", mirrorDir)
 	res := tofu(t, tc, p, "init", "-input=false", "-no-color", "-lockfile=readonly")
 	// tofu wraps its diagnostics: compare on the text with collapsed spaces.
 	if msg := strings.Join(strings.Fields(string(res.Stderr)), " "); res.ExitCode == 0 || !strings.Contains(msg, "doesn't match any of the checksums previously recorded") {

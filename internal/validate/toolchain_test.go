@@ -258,9 +258,13 @@ func TestLoadToolchain(t *testing.T) {
 	}
 	// Obligation (hr), ADR 0015 D11: the paths the environment of a tool
 	// names come from the toolchain, under its one read-only root.
-	roots := tc.ReadOnlyRoots()
-	if len(roots) != 1 || !filepath.IsAbs(roots[0]) || strings.HasPrefix(roots[0], f.cache) {
-		t.Fatalf("ReadOnlyRoots = %q, want the one private directory", roots)
+	tokens := tc.ReadOnlyRoots()
+	if len(tokens) != 1 {
+		t.Fatalf("ReadOnlyRoots = %v, want the one private directory", tokens)
+	}
+	roots := []string{tokens[0].Path()}
+	if !filepath.IsAbs(roots[0]) || strings.HasPrefix(roots[0], f.cache) || !strings.HasPrefix(filepath.Base(roots[0]), "rempart-private-") {
+		t.Fatalf("ReadOnlyRoots = %q, want the one private directory, a PrivateDir (obligation (ig))", roots)
 	}
 	for _, p := range []string{tofu.Path, tc.MirrorDir(), tc.PluginDir()} {
 		if !strings.HasPrefix(p, roots[0]+string(filepath.Separator)) {

@@ -646,7 +646,7 @@ func TestIsolationPrivateCopiesReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := isoSpec(t, ws, tool, "read", plugin)
-	read.ReadOnly = []string{private}
+	read.ReadOnly = []PrivateDir{{path: private}}
 	if code := isolated(t, read); code != 0 {
 		t.Fatalf("read a ReadOnly entry: exit %d, want 0", code)
 	}
@@ -657,7 +657,7 @@ func TestIsolationPrivateCopiesReadOnly(t *testing.T) {
 		t.Run(m.name, func(t *testing.T) {
 			for _, action := range [][]string{{"write", filepath.Join(private, "planted-2")}, {"chmodsame", plugin}} {
 				s := isoSpec(t, ws, tool, action[0], action[1:]...)
-				s.ReadOnly = []string{private}
+				s.ReadOnly = []PrivateDir{{path: private}}
 				if code := isolatedIn(t, m.ctx, s); code != 1 {
 					t.Errorf("%v in a ReadOnly entry under isolation: exit %d, want 1", action, code)
 				}
@@ -1083,7 +1083,7 @@ func TestIsolationReadOnlyRecursive(t *testing.T) {
 		t.Run(m.name, func(t *testing.T) {
 			for _, action := range [][]string{{"write", filepath.Join(sub, "planted")}, {"chmodsame", sub}} {
 				s := isoSpec(t, ws, tool, action[0], action[1:]...)
-				s.ReadOnly = []string{private}
+				s.ReadOnly = []PrivateDir{{path: private}}
 				if code := isolatedIn(t, m.ctx, s); code != 1 {
 					t.Errorf("%v on a submount of a read-only entry: exit %d, want 1", action, code)
 				}

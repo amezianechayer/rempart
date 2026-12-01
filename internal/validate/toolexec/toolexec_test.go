@@ -150,7 +150,7 @@ func TestToolexecEnvBuilt(t *testing.T) {
 	// A path named by the environment is under a read-only entry of the tree
 	// of the tool (ADR 0015 D11, obligation (hr)).
 	cfg := t.TempDir()
-	s.ReadOnly = []string{cfg}
+	s.ReadOnly = []PrivateDir{{path: cfg}}
 	s.Env = []string{
 		"TF_CLI_CONFIG_FILE=" + cfg + "/mirror.tfrc", "CHECKPOINT_DISABLE=1", "TF_IN_AUTOMATION=1",
 		"TFLINT_PLUGIN_DIR=" + cfg + "/plugins", "TF_VAR_region=eu-west-3",
@@ -223,7 +223,7 @@ func TestToolexecEnvBuilt(t *testing.T) {
 		"CHECKPOINT_DISABLE=0", "TF_IN_AUTOMATION=yes", "TF_VAR_Region=x", "TF_VAR_=x",
 	} {
 		s := spec(t, tool)
-		s.ReadOnly = []string{cfg}
+		s.ReadOnly = []PrivateDir{{path: cfg}}
 		s.Env = []string{bad}
 		if _, err := Run(context.Background(), s); !errors.Is(err, ErrSpec) {
 			t.Errorf("Spec.Env %q: Run = %v, want ErrSpec", bad, err)
@@ -240,14 +240,22 @@ func TestToolexecEnvBuilt(t *testing.T) {
 	if _, err := Run(context.Background(), tofu); !errors.Is(err, ErrSpec) {
 		t.Errorf("tofu without TF_CLI_CONFIG_FILE: Run = %v, want ErrSpec", err)
 	}
-	for _, bad := range []func(ro Spec) []string{
-		func(Spec) []string { return []string{"/"} },
-		func(Spec) []string { return []string{os.TempDir()} },
-		func(Spec) []string { return []string{"relative"} },
-		func(Spec) []string { return []string{"/etc"} },
-		func(ro Spec) []string { return []string{filepath.Dir(ro.Workspace.Dir())} }, // the workspace itself
-		func(ro Spec) []string { return []string{ro.Workspace.DataDir()} },           // inside the workspace
-		func(Spec) []string { return []string{cfg, filepath.Dir(cfg)} },              // nested entries
+	pd := func(paths ...string) []PrivateDir {
+		out := make([]PrivateDir, 0, len(paths))
+		for _, p := range paths {
+			out = append(out, PrivateDir{path: p})
+		}
+		return out
+	}
+	for _, bad := range []func(ro Spec) []PrivateDir{
+		func(Spec) []PrivateDir { return []PrivateDir{{}} }, // obligation (ig): the zero token
+		func(Spec) []PrivateDir { return pd("/") },
+		func(Spec) []PrivateDir { return pd(os.TempDir()) },
+		func(Spec) []PrivateDir { return pd("relative") },
+		func(Spec) []PrivateDir { return pd("/etc") },
+		func(ro Spec) []PrivateDir { return pd(filepath.Dir(ro.Workspace.Dir())) }, // the workspace itself
+		func(ro Spec) []PrivateDir { return pd(ro.Workspace.DataDir()) },           // inside the workspace
+		func(Spec) []PrivateDir { return pd(cfg, filepath.Dir(cfg)) },              // nested entries
 	} {
 		ro := spec(t, tool)
 		ro.ReadOnly = bad(ro)
@@ -480,4 +488,46 @@ func TestToolexecBounds(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestToolexecPrivateDir proves obligation (ig): an entry of Spec.ReadOnly is
+// a token only NewPrivateDir mints outside the package, a fresh private
+// directory of the temporary directory; no caller can name /home, /run or
+// another workspace. Remove removes it, even sealed.
+func TestToolexecPrivateDir(t *testing.T) {
+	d, err := NewPrivateDir()
+	if err != nil {
+		t.Fatalf("NewPrivateDir: %v", err)
+	}
+	p := d.Path()
+	info, err := os.Lstat(p)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Fatalf("private directory %s: %v, mode %v; want a directory 0700", p, err, info.Mode())
+	}
+	if filepath.Dir(p) != filepath.Clean(os.TempDir()) || !strings.HasPrefix(filepath.Base(p), "rempart-private-") {
+		t.Errorf("private directory %s: want rempart-private-* directly in the temporary directory", p)
+	}
+	other, err := NewPrivateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Path() == p {
+		t.Error("two private directories share a path")
+	}
+	_ = other.Remove()
+	if err := os.Mkdir(filepath.Join(p, "sealed"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(p, "sealed"), 0o500); err != nil { //nolint:gosec // G302: a sealed directory, as the toolchain leaves it.
+		t.Fatal(err)
+	}
+	if err := d.Remove(); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("private directory left after Remove: %v", err)
+	}
+	if (PrivateDir{}).Path() != "" || (PrivateDir{}).Remove() != nil {
+		t.Error("zero token: want an empty path and a no-op Remove")
+	}
 }
