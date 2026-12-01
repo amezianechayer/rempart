@@ -345,7 +345,7 @@ Cette revue (verdict PASS) est arrivée après la rédaction de cet ADR. Rattach
   - proposé pour l'étape 2 de M3-T02b : le parent copie le binaire vérifié dans un `memfd` scellé (`F_SEAL_WRITE`, `F_SEAL_SHRINK`, `F_SEAL_GROW`, `F_SEAL_SEAL`), haché pendant la copie, et le passe à l'assistant sur un descripteur hérité ; l'assistant fait l'exec par `execveat(fd, "", AT_EMPTY_PATH)`. La fenêtre entre la vérification et l'exec disparaît, et le binaire n'a plus besoin d'être visible dans l'arbre de l'outil ;
   - à mesurer par le prototype : exec d'un `memfd` depuis l'espace de montage de l'assistant, surcoût de la copie pour les gros binaires (OpenTofu, Trivy) ;
   - le contrôle du `TMPDIR` employé (bit collant ou répertoire privé) est fait par `check`.
-- **(hs)** (lancement de Checkov sous les contrôles de (hi)) : reste à M3-T03. L'arbre fermé de D5 devra y ajouter le venv de Checkov en lecture seule, ce qui amende la liste de D5 avant le code.
+- **(hs)** (lancement de Checkov sous les contrôles de (hi)) : soldée par l'ADR 0016 (accepté le 2026-12-01), sans entrée nouvelle dans la liste de D5 : l'interpréteur est l'entrée d'outil, `site-packages` est dans la copie privée, la bibliothèque standard sous `/usr` (ADR 0016 D8).
 
 ### D14. Hors périmètre
 - Le plan réel de `scripts/sandbox.sh` : il exige le réseau et l'identité de lecture de l'humain. La chaîne qu'il rejoue (`rempart check --plan`) est, elle, isolée.
@@ -622,9 +622,9 @@ Puis :
 | T161 | Faille du mécanisme d'isolation lui-même : montage oublié ou trop large, descripteur hérité, ancienne racine non détachée, binaire Rempart visible en écriture (leçon de CVE-2019-5736), configuration de l'assistant détournée ; surface noyau offerte par les espaces de noms utilisateur, dont un espace imbriqué créé par l'outil | E | Liste fermée sous CODEOWNERS et amendée par ADR ; détachement vérifié ; descripteurs fermés ; `no_new_privs` ; ensemble limitant vidé ; uid interne non nul ; `max_user_namespaces=0` dans l'espace de l'outil ; Landlock en renfort ; seccomp en M4 ; revue sécurité de chaque changement de `toolexec` | `TestIsolationFilesystemClosed` (racine en liste fermée), `TestIsolationHidesProcesses`, `TestIsolationLandlockLayer`, critère 4 (uid non privilégié) |
 | T162 | Isolation désactivée ou affaiblie en silence : tests d'isolation sautés en CI, sonde trompée, binaire sans `MaybeHelper` (la re-exécution lance alors son `main` normal), mode dégradé posé par une variable sous injection | T, E | Échec fermé, aucun mode dégradé ; `REMPART_REQUIRE_SANDBOX=1` en CI (proposition 0014) ; poignée de main de l'assistant ; règle `toolexec-helper-first` ; niveau porté par chaque rapport ; refus de démarrage du worker | `TestIsolationFailsClosed`, `TestToolexecHelperFirst`, vérification 2, `TestWorkerRequiresIsolation` |
 
-## Amendement 1 (proposé le 2026-11-27, à accepter par l'humain)
+## Amendement 1 (proposé le 2026-11-27, accepté par l'humain le 2026-12-01)
 
-- Statut : proposé ; l'agent l'applique dès M3-T02b, le filtre ne relâchant rien ; refus de l'humain : retrait du filtre et retour à BLOCK.
+- Statut : **accepté** le 2026-12-01 ; appliqué depuis M3-T02b.
 - Origine : deuxième passe de la revue `security-reviewer` de M3-T02b (commit `ec6ce76`, branche `main-6cpq6q`), BLOCK sur un constat haut.
 - **Constat** :
   - le noyau accorde les droits « user » d'une clé à tout processus du même kuid, quel que soit l'espace utilisateur ; l'outil a le kuid du lanceur (D3) ;

@@ -1,6 +1,6 @@
 # 0016. Checkov dans l'isolation des outils : roues épinglées décompressées par Rempart, interpréteur du système copié
 
-- Statut : **proposé, à accepter par l'humain**. Rédigé le 2026-12-01 par `architect` pour solder l'obligation (hs) de `docs/STATUS.md`. Amende ADR 0014 D15 (section Checkov) et ADR 0015 D5 (arbre fermé) et D13 bis. Aucun code de M3-T03c avant l'acceptation.
+- Statut : **accepté** par l'humain le 2026-12-01 (« Accepter tout » : questions 1 à 6 avec la recommandation). Rédigé le 2026-12-01 par `architect` pour solder l'obligation (hs) de `docs/STATUS.md`. Amende ADR 0014 D15 (section Checkov) et ADR 0015 D5 (arbre fermé) et D13 bis. Aucun code de M3-T03c avant l'acceptation.
 - Date : 2026-12-01
 - Jalon : M3, tâche M3-T03c (Checkov, (hs), `TestChainOnFixtures`), avec les obligations voisines (ip) et (ir).
 - Sources : `internal/validate/toolchain.go` (`parseLock`, `copyChecked`, `ownedPrivate`, `LoadToolchain`), `internal/validate/toolexec/helper.go` (`sealedCopy`, `mountTool`), `scripts/iac-tools.sh`, `scripts/iac-tools.lock.json`, `internal/archtest/iactools_test.go` ; ADR 0014 (D6, D15), ADR 0015 (D5, D11, D12, D13 bis, amendement 1) ; `docs/02-THREAT-MODEL.md` (T143, T157, T161, T173).
