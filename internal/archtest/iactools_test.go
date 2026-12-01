@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -885,4 +886,64 @@ func TestIaCToolsScriptVerifyMirror(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestIaCToolsScriptWheels proves D1 and D9 of ADR 0016 on
+// scripts/iac-tools.sh: install puts each wheel of the lock, checked by its
+// sum, at wheels/<file> in the cache (0400); verify accepts it and refuses a
+// wheel missing or changed; a download whose sum is not the one of the lock
+// is refused.
+func TestIaCToolsScriptWheels(t *testing.T) {
+	lock := func() map[string]any {
+		return map[string]any{
+			"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+			"hosts": iacHosts(), "tools": []any{}, "providers": []any{}, "checkov": iacCheckov(),
+		}
+	}
+	seeded := func(cache string) {
+		iacSeed(t, cache, "dl/"+iacSum(iacWheel)+"/"+iacWheelFile, iacWheel)
+	}
+	t.Run("install", func(t *testing.T) {
+		res, _, cache := iacScriptRun(t, lock(), seeded, "install")
+		if res.code != 0 {
+			t.Fatalf("install: exit %d\nstdout: %s\nstderr: %s", res.code, res.stdout, res.stderr)
+		}
+		p := filepath.Join(cache, "wheels", iacWheelFile)
+		b, err := os.ReadFile(p) //nolint:gosec // G304: a file of the test cache.
+		if err != nil || !bytes.Equal(b, iacWheel) {
+			t.Fatalf("wheels/%s = %q, %v; want the wheel of the lock", iacWheelFile, b, err)
+		}
+		if info, err := os.Lstat(p); err != nil || info.Mode().Perm() != 0o400 {
+			t.Errorf("wheel mode %v, %v; want 0400", info.Mode(), err)
+		}
+	})
+	t.Run("verify", func(t *testing.T) {
+		res, _, _ := iacScriptRun(t, lock(), func(cache string) { iacSeed(t, cache, "wheels/"+iacWheelFile, iacWheel) }, "verify")
+		if res.code != 0 {
+			t.Fatalf("verify: exit %d\nstdout: %s\nstderr: %s", res.code, res.stdout, res.stderr)
+		}
+	})
+	t.Run("verify_changed", func(t *testing.T) {
+		res, _, _ := iacScriptRun(t, lock(), func(cache string) { iacSeed(t, cache, "wheels/"+iacWheelFile, []byte("evil")) }, "verify")
+		if res.code != 1 {
+			t.Fatalf("verify of a changed wheel: exit %d, want 1\nstderr: %s", res.code, res.stderr)
+		}
+	})
+	t.Run("verify_missing", func(t *testing.T) {
+		res, _, _ := iacScriptRun(t, lock(), nil, "verify")
+		if res.code != 1 {
+			t.Fatalf("verify without the wheel: exit %d, want 1\nstderr: %s", res.code, res.stderr)
+		}
+	})
+	t.Run("download_changed", func(t *testing.T) {
+		res, _, cache := iacScriptRun(t, lock(), func(cache string) {
+			iacSeed(t, cache, "dl/"+iacSum(iacWheel)+"/"+iacWheelFile, []byte("evil"))
+		}, "install")
+		if res.code == 0 {
+			t.Fatalf("install of a changed download: exit 0, want a refusal")
+		}
+		if _, err := os.Lstat(filepath.Join(cache, "wheels", iacWheelFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a changed wheel reached the cache: %v", err)
+		}
+	})
 }

@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Chaîne d'outils IaC de Rempart (ADR 0014 D15, menaces T6, T143, T156 et T158).
-# Usage : bash scripts/iac-tools.sh install|verify|mirror|env
-#   install : outils, rulesets tflint et providers du verrou, téléchargés et vérifiés dans le cache
-#   mirror  : providers seulement (miroir fichier d'OpenTofu)
-#   verify  : revérifie chaque binaire et chaque archive de provider du cache contre le verrou
-#             (SHA-256 et h1), et refuse toute entrée du miroir que le verrou ne nomme pas
-#   env     : affiche la variable REMPART_IAC_CACHE à exporter
+# Usage : bash scripts/iac-tools.sh install|verify|mirror|env|pypi-check|lock-checkov <version>
+#   install      : outils, rulesets tflint, providers et roues de Checkov du verrou, téléchargés et
+#                  vérifiés dans le cache (roues sous wheels/<fichier>, ADR 0016 D1)
+#   mirror       : providers seulement (miroir fichier d'OpenTofu)
+#   verify       : revérifie chaque binaire, archive de provider et roue du cache contre le verrou
+#                  (SHA-256 et h1), et refuse toute entrée du miroir que le verrou ne nomme pas
+#   env          : affiche la variable REMPART_IAC_CACHE à exporter
+#   pypi-check   : relit chaque roue du verrou contre l'API JSON de PyPI (somme, URL, date, non
+#                  retirée) : étape humaine H-tools-lock, sur le poste de l'humain (ADR 0016 D9)
+#   lock-checkov : résout Checkov <version> pour chaque mineure par pip download (roues seulement,
+#                  aucune construction de source), date limite de 14 jours, et écrit la section
+#                  checkov du verrou sur la sortie standard ; exige pip 26 ou plus (--uploaded-prior-to)
 # Le verrou est relu sous sa grammaire fermée (celle de validate.LoadToolchain) avant toute
 # écriture : aucun de ses champs ne peut mener une écriture hors du cache.
 # Cache : REMPART_IAC_CACHE, sinon ~/.cache/rempart/iac-tools ; jamais dans le dépôt.
@@ -16,13 +22,16 @@ umask 077
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lock="$here/iac-tools.lock.json"
 cmd="${1:-}"
+arg="${2:-}"
 case "$cmd" in
-	install | verify | mirror | env) ;;
-	*)
-		echo "usage : bash scripts/iac-tools.sh install|verify|mirror|env" >&2
-		exit 2
-		;;
+	install | verify | mirror | env | pypi-check) [ $# -eq 1 ] || cmd=usage ;;
+	lock-checkov) [ $# -eq 2 ] || cmd=usage ;;
+	*) cmd=usage ;;
 esac
+if [ "$cmd" = usage ]; then
+	echo "usage : bash scripts/iac-tools.sh install|verify|mirror|env|pypi-check|lock-checkov <version>" >&2
+	exit 2
+fi
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
 	echo "iac-tools : plateforme non prise en charge (linux_amd64 seulement) ; aucune action." >&2
 	exit 2
@@ -50,10 +59,10 @@ if [ "$cmd" = env ]; then
 fi
 mkdir -p -- "$cache_real"
 
-exec python3 -I - "$cmd" "$lock" "$cache_real" <<'PY'
+exec python3 -I - "$cmd" "$lock" "$cache_real" "$arg" <<'PY'
 import base64, datetime, hashlib, json, os, posixpath, re, subprocess, sys, tarfile, tempfile, urllib.parse, zipfile
 
-cmd, lock_path, cache = sys.argv[1:4]
+cmd, lock_path, cache, arg = sys.argv[1:5]
 HOSTS = {"github.com", "releases.hashicorp.com", "files.pythonhosted.org"}
 MAX_ARCHIVE = 512 << 20  # octets ; la plus grosse archive du verrou fait 176 Mo
 
@@ -418,6 +427,128 @@ def install_provider(p):
     put(dest, copy, 0o400)
     print("iac-tools : provider %s %s dans le miroir" % (p["source"], p["version"]))
 
+def wheel_path(w):
+    return os.path.join(cache, "wheels", w["file"])
+
+def install_wheel(w):
+    dest = wheel_path(w)
+    if regular(dest) and sha256(dest) == w["sha256"]:
+        return False
+    src = download(w["url"], w["sha256"])
+    def copy(f):
+        h = hashlib.sha256()
+        with open(src, "rb") as i:
+            for chunk in iter(lambda: i.read(1 << 20), b""):
+                h.update(chunk)
+                f.write(chunk)
+        if h.hexdigest() != w["sha256"]:
+            fail("somme fausse pour " + w["file"] + " : refus")
+    put(dest, copy, 0o400)
+    return True
+
+def fetch_json(url):
+    """A JSON document of pypi.org, fetched by curl, bounded."""
+    fd, tmp = scratch()
+    os.close(fd)
+    try:
+        r = subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https", "--tlsv1.2", "-fsSL",
+                            "--max-time", "120", "--max-filesize", str(64 << 20), "-o", tmp, url])
+        if r.returncode != 0:
+            return None
+        with open(tmp, encoding="utf-8") as f:
+            return json.load(f)
+    finally:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+
+def pypi_file(name, version, file):
+    """The entry of file in the release name==version of PyPI, None when absent."""
+    doc = fetch_json("https://pypi.org/pypi/%s/%s/json" % (name, version))
+    if not isinstance(doc, dict) or not isinstance(doc.get("urls"), list):
+        return None
+    for u in doc["urls"]:
+        if isinstance(u, dict) and u.get("filename") == file:
+            return u
+    return None
+
+def pypi_check():
+    bad = 0
+    for w in lock["checkov"]["wheels"]:
+        u = pypi_file(w["name"], w["version"], w["file"])
+        if u is None:
+            why = "absente de PyPI"
+        elif (u.get("digests") or {}).get("sha256") != w["sha256"]:
+            why = "somme différente de PyPI"
+        elif u.get("url") != w["url"]:
+            why = "URL différente de PyPI"
+        elif str(u.get("upload_time_iso_8601") or u.get("upload_time") or "")[:10] != w["published"]:
+            why = "date différente de PyPI"
+        elif u.get("yanked") is not False:
+            why = "retirée (yanked) sur PyPI"
+        else:
+            continue
+        print("iac-tools : roue %s : %s" % (w["file"], why), file=sys.stderr)
+        bad += 1
+    if bad:
+        fail("%d roue(s) en écart avec PyPI" % bad)
+    print("iac-tools : %d roues conformes à PyPI (Checkov %s)" % (len(lock["checkov"]["wheels"]), lock["checkov"]["version"]))
+
+PLATFORMS = ["manylinux_2_%d_x86_64" % n for n in range(MAX_GLIBC, 4, -1)] + [
+    "manylinux2014_x86_64", "manylinux2010_x86_64", "manylinux1_x86_64"]
+
+def lock_checkov(version):
+    if not full(PYVER, version):
+        fail("version de Checkov invalide", 2)
+    r = subprocess.run([sys.executable, "-m", "pip", "--version"], capture_output=True, text=True)
+    m = re.match(r"pip ([0-9]+)\.", r.stdout or "")
+    if r.returncode != 0 or m is None or int(m.group(1)) < 26:
+        fail("pip 26 ou plus requis (option --uploaded-prior-to) : lancer le script depuis un venv qui l'a", 2)
+    resolved = datetime.date.today()
+    min_age = lock["min_age_days"]
+    cutoff = resolved - datetime.timedelta(days=min_age)
+    files = {}
+    for minor in MINORS:
+        d = tempfile.mkdtemp(dir=os.path.join(cache, "tmp") if os.path.isdir(os.path.join(cache, "tmp")) else None)
+        cmdline = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check", "--no-cache-dir",
+                   "--only-binary=:all:", "--dest", d, "--python-version", minor, "--implementation", "cp",
+                   "--abi", "cp3" + minor[2:], "--abi", "abi3", "--abi", "none",
+                   "--uploaded-prior-to", cutoff.isoformat() + "T00:00:00Z"]
+        for plat in PLATFORMS + ["any"]:
+            cmdline += ["--platform", plat]
+        if subprocess.run(cmdline + ["checkov==" + version], stdout=subprocess.DEVNULL).returncode != 0:
+            fail("résolution de checkov %s pour %s échouée" % (version, minor))
+        for f in sorted(os.listdir(d)):
+            path = os.path.join(d, f)
+            if not f.endswith(".whl") or not regular(path):
+                fail("fichier inattendu dans la résolution : %r" % f)
+            files.setdefault(f, {"sha256": sha256(path), "minors": []})
+            if files[f]["sha256"] != sha256(path):
+                fail("deux contenus pour " + f)
+            files[f]["minors"].append(minor)
+            os.unlink(path)
+        os.rmdir(d)
+    wheels = []
+    for f, info in files.items():
+        parts = f[:-4].split("-")
+        if len(parts) != 5:
+            fail("nom de roue inattendu : " + f)
+        name = re.sub(r"[-_.]+", "-", parts[0]).lower()
+        u = pypi_file(name, parts[1], f)
+        if u is None or (u.get("digests") or {}).get("sha256") != info["sha256"] or u.get("yanked") is not False:
+            fail("roue %s absente de PyPI, retirée ou de somme différente" % f)
+        wheels.append({"name": name, "version": parts[1], "minors": sorted(info["minors"]), "file": f,
+                       "url": u.get("url"), "sha256": info["sha256"],
+                       "published": str(u.get("upload_time_iso_8601") or u.get("upload_time"))[:10]})
+    wheels.sort(key=lambda w: (w["name"], w["minors"], w["file"]))
+    ck = [w for w in wheels if w["name"] == "checkov"]
+    if len(ck) != 1:
+        fail("roue de checkov absente de la résolution")
+    section = {"version": version, "published": ck[0]["published"], "resolved": resolved.isoformat(),
+               "minors": MINORS, "exception": "", "wheels": wheels}
+    check_checkov(section, set(lock["hosts"]) | {"files.pythonhosted.org"}, resolved.isoformat(), min_age)
+    json.dump(section, sys.stdout, indent=2, ensure_ascii=False)
+    print()
+
 def mirror_extras():
     """Entries of the mirror the lock does not name (T156): OpenTofu would read them."""
     root = os.path.join(cache, "mirror")
@@ -441,9 +572,16 @@ def mirror_extras():
         extras.append("mirror")
     return extras
 
+if cmd == "pypi-check":
+    pypi_check()
+if cmd == "lock-checkov":
+    lock_checkov(arg)
 if cmd == "install":
     for t in lock["tools"]:
         install_tool(t)
+    n = sum(install_wheel(w) for w in lock["checkov"]["wheels"])
+    if n:
+        print("iac-tools : %d roue(s) de Checkov %s installée(s)" % (n, lock["checkov"]["version"]))
 if cmd in ("install", "mirror"):
     for p in lock["providers"]:
         install_provider(p)
@@ -459,10 +597,15 @@ if cmd == "verify":
         if not regular(path) or sha256(path) != p["sha256"] or hash1_zip(path) != p["h1"]:
             print("iac-tools : provider %s %s absent ou modifié" % (p["source"], p["version"]), file=sys.stderr)
             bad += 1
+    for w in lock["checkov"]["wheels"]:
+        path = wheel_path(w)
+        if not regular(path) or sha256(path) != w["sha256"]:
+            print("iac-tools : roue %s absente ou modifiée" % w["file"], file=sys.stderr)
+            bad += 1
     for e in mirror_extras():
         print("iac-tools : entrée du miroir que le verrou ne nomme pas : %r (supprimer le cache et relancer)" % e, file=sys.stderr)
         bad += 1
     if bad:
         fail("%d artefact(s) en échec ; lancer make -f Makefile iac-tools" % bad)
-    print("iac-tools : %d outils et %d providers conformes au verrou" % (len(lock["tools"]), len(lock["providers"])))
+    print("iac-tools : %d outils, %d providers et %d roues conformes au verrou" % (len(lock["tools"]), len(lock["providers"]), len(lock["checkov"]["wheels"])))
 PY
