@@ -85,7 +85,7 @@ var (
 			blocks: []string{"default_tags"},
 		},
 		"azurerm": {
-			attrs:  []string{"alias", "subscription_id", "tenant_id", "resource_provider_registrations", "storage_use_azuread"},
+			attrs:  []string{"alias", "subscription_id", "tenant_id", "resource_provider_registrations", "storage_use_azuread", "use_cli", "use_msi"},
 			blocks: []string{"features"},
 		},
 		"helm": {attrs: []string{"alias"}, blocks: []string{"kubernetes"}},
@@ -98,6 +98,23 @@ var (
 		"kubernetes":   {"host", "cluster_ca_certificate"},
 		"features":     nil,
 	}
+
+	// providerForcedFalse are the attributes a provider block must set to the
+	// literal false (obligation (it), T177): azurerm never authenticates
+	// through the CLI of the host nor through a managed identity.
+	providerForcedFalse = map[string][]string{"azurerm": {"use_cli", "use_msi"}}
+
+	// helmReleaseAttrs are the attributes of a helm_release (obligation
+	// (it), T177): no postrender, no repository, no file of the host; the
+	// chart is an archive of ./charts of the root (helmChartRe).
+	helmReleaseAttrs = []string{
+		"name", "namespace", "chart", "version", "values", "set", "set_list", "set_sensitive",
+		"create_namespace", "atomic", "wait", "wait_for_jobs", "timeout", "max_history", "cleanup_on_fail",
+		"description", "force_update", "recreate_pods", "reset_values", "reuse_values", "skip_crds",
+		"disable_webhooks", "disable_openapi_validation", "replace", "lint",
+		"count", "for_each", "depends_on", "provider", "lifecycle",
+	}
+	helmChartRe = regexp.MustCompile(`^"(\./|\$\{path\.module\}/)charts/[a-z0-9][a-z0-9_.-]*\.tgz"$`)
 
 	// dataSources are the data sources computed locally, without any API call.
 	dataSources = []string{"aws_iam_policy_document"}
@@ -221,6 +238,8 @@ func Judge(fsys fs.FS, m Mode) (Snapshot, []loopsdomain.Finding) {
 		switch e.kind {
 		case kindRootTF, kindModuleTF, kindModuleTst:
 			g.checkHCL(e)
+		case kindChart:
+			g.checkChart(e)
 		}
 	}
 	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.path, b.path) })
@@ -510,6 +529,9 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 		if len(b.Labels) > 0 && slices.Contains(refusedResources, b.Labels[0]) {
 			g.add(CodeStaticResource, e.path, line, address, "resource that writes to the host")
 		}
+		if len(b.Labels) > 0 && b.Labels[0] == "helm_release" {
+			g.checkHelmRelease(e, b, address)
+		}
 		for _, nb := range b.Body.Blocks {
 			name := nb.Type
 			if name == "dynamic" && len(nb.Labels) > 0 {
@@ -523,6 +545,25 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 		if len(b.Labels) == 0 || !slices.Contains(dataSources, b.Labels[0]) {
 			g.add(CodeStaticDataSource, e.path, line, address, "data source outside the closed list")
 		}
+	}
+}
+
+// checkHelmRelease applies obligation (it) to a helm_release: attributes in
+// a closed list, no nested block but lifecycle, a chart of ./charts.
+func (g *gate) checkHelmRelease(e entry, b *hclsyntax.Block, address string) {
+	for _, a := range sortedAttributes(b.Body) {
+		if !slices.Contains(helmReleaseAttrs, a.Name) {
+			g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "helm_release attribute outside the closed list")
+		}
+	}
+	for _, nb := range b.Body.Blocks {
+		if nb.Type != "lifecycle" && nb.Type != "set" && nb.Type != "set_sensitive" && nb.Type != "set_list" {
+			g.add(CodeStaticBlock, e.path, nb.TypeRange.Start.Line, address, "helm_release block outside the closed list")
+		}
+	}
+	chart, ok := b.Body.Attributes["chart"]
+	if !ok || !helmChartRe.Match(chart.Expr.Range().SliceBytes(e.data)) {
+		g.add(CodeStaticAttribute, e.path, b.TypeRange.Start.Line, address, "helm_release chart not an archive of ./charts")
 	}
 }
 
@@ -584,6 +625,12 @@ func (g *gate) checkProvider(e entry, b *hclsyntax.Block, address string) {
 	for _, a := range sortedAttributes(b.Body) {
 		if !slices.Contains(body.attrs, a.Name) {
 			g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "provider attribute outside the closed list")
+		}
+	}
+	for _, name := range providerForcedFalse[b.Labels[0]] {
+		a, ok := b.Body.Attributes[name]
+		if !ok || strings.TrimSpace(string(a.Expr.Range().SliceBytes(e.data))) != "false" {
+			g.add(CodeStaticAttribute, e.path, line, address, "provider attribute "+name+" not the literal false")
 		}
 	}
 	for _, nb := range b.Body.Blocks {
