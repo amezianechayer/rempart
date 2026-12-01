@@ -35,10 +35,14 @@ func TestCheckovExitCodes(t *testing.T) {
 		"other_code":         {res: fakeResult{code: 2, stdout: checkovOK}, status: stX, code: CodeToolFailed},
 		"signal":             {res: fakeResult{code: -1}, status: stX, code: CodeToolFailed},
 		"array":              {res: fakeResult{code: 0, stdout: "[" + checkovOK + "]"}, status: stX, code: CodeToolOutputInvalid},
-		"parsing_errors": {res: fakeResult{code: 1, stdout: `{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_X"}],"parsing_errors":["main.tf"]},"summary":{"parsing_errors":1,"resource_count":2}}`},
-			status: stX, code: CodeToolOutputInvalid},
-		"no_resource": {res: fakeResult{code: 0, stdout: `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":0}}`},
-			status: stX, code: CodeToolOutputInvalid},
+		"parsing_errors": {
+			res:    fakeResult{code: 1, stdout: `{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_X"}],"parsing_errors":["main.tf"]},"summary":{"parsing_errors":1,"resource_count":2}}`},
+			status: stX, code: CodeToolOutputInvalid,
+		},
+		"no_resource": {
+			res:    fakeResult{code: 0, stdout: `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":0}}`},
+			status: stX, code: CodeToolOutputInvalid,
+		},
 		"empty": {res: fakeResult{code: 0}, status: stX, code: CodeToolOutputInvalid},
 	}
 	for name, c := range cases {

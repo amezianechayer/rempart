@@ -2199,3 +2199,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-01 19:31 [harnais] phase : impl -> tests
 
 - 2026-12-01 19:31 [harnais] phase : tests -> impl
+
+- 2026-12-01 19:31 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03c tâche 4 : formatage gofumpt du test des codes de sortie
+
+- 2026-12-01 19:31 [harnais] phase : impl -> tests
+
+- 2026-12-01 19:32 [harnais] passage en impl avec tests verts (caractérisation) : M3-T03c tâche 4 : formatage seul, implémentation verte
+
+- 2026-12-01 19:32 [harnais] phase : tests -> impl
