@@ -166,7 +166,9 @@ Utilisateur ↔ API ; plan de contrôle ↔ fournisseur LLM ; plan de contrôle 
 | T176 | Divergence entre le décodeur JSON de référence (Go) et celui du script du skill : profondeur, longueur des nombres | R | Obligation (iv) : bornes communes explicites, jeux de parité ajoutés, avant T03c | `TestNormalizeParityWithScript` (22 jeux aujourd'hui) |
 | T177 | Défauts de provider qui exécutent un binaire de l'hôte au plan (`az` pour azurerm, `postrender` de `helm_release`) | E | Obligation (it), avant l'étage `plan` de T03b | à écrire |
 | T178 | `MODULE_TAMPERED` fondé sur un manifeste que le producteur écrit lui-même : module vendorisé altéré avec un manifeste recalculé | T | Obligation (iu) : comparaison avec le catalogue embarqué (`modules/embed.go`, `CatalogDigest`), à la tâche qui crée ce catalogue | à écrire |
-T161 et T162 insérées le 2026-11-26 par M3-T02b (ADR 0015) ; T8 et T157 complétées. T163 à T169 insérées le 2026-11-27 par la revue de M3-T02b ; T157 et T161 complétées. T170 insérée le même jour par sa deuxième passe ; T164 corrigée. T171 à T178 insérées le 2026-12-01 par la revue de M3-T03a.
+| T179 | Arbre vide ou sans racine admis par la garde, outils verts sur un espace de travail vide : verdict sans objet analysé (complète T173 et T174) | R | Obligation (ja) : bundle sans fichier de racine et module sans fichier de module refusés, aucune racine absente de l'instantané, avant la clôture de T03c | à écrire |
+
+T161 et T162 insérées le 2026-11-26 par M3-T02b (ADR 0015) ; T8 et T157 complétées. T163 à T169 insérées le 2026-11-27 par la revue de M3-T02b ; T157 et T161 complétées. T170 insérée le même jour par sa deuxième passe ; T164 corrigée. T171 à T178 insérées le 2026-12-01 par la revue de M3-T03a, T179 par sa seconde passe.
 
 T160 insérée le 2026-11-26 sur proposition de la revue sécurité du lot des obligations avant M3-T03 (verdict PASS) ; T157 et T159 complétées.
 
