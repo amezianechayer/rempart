@@ -2349,3 +2349,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-01 20:49 [harnais] passage en impl avec tests verts (caractérisation) : M3-T03b étape 2 : surveillance de suite étendue, IaCInput déjà vert
 
 - 2026-12-01 20:49 [harnais] phase : tests -> impl
+
+- 2026-12-01 21:00 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03b étape 2 : surveillance attendue de la suite design (internal/plan ajouté), test oublié au commit précédent
+
+- 2026-12-01 21:00 [harnais] phase : impl -> tests
+
+- 2026-12-01 21:00 [harnais] passage en impl avec tests verts (caractérisation) : M3-T03b : attente du test de composition de suite corrigée
+
+- 2026-12-01 21:00 [harnais] phase : tests -> impl

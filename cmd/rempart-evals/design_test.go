@@ -166,7 +166,7 @@ func designTarget0(t *testing.T) Target {
 func TestDesignSuiteComposition(t *testing.T) {
 	s := loadDesignSuite(t)
 	watch := []string{
-		"internal/graph/**", "internal/design/**", "internal/policy/**", "internal/threat/**",
+		"internal/graph/**", "internal/design/**", "internal/plan/**", "internal/policy/**", "internal/threat/**",
 		"internal/loops/l2/**", "internal/loops/*.go", "internal/loops/domain/**", "internal/loops/codec/**",
 		"internal/intent/domain/**", "internal/intent/irvalid/**", "internal/secrets/**", "internal/tenancy/**",
 		"policies/**", "schemas/**", "cmd/rempart-evals/**",
