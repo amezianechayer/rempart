@@ -364,6 +364,9 @@ func LoadToolchain(lock []byte, cacheDir string) (*Toolchain, error) {
 		}
 		tc.providers[p.Source] = p
 	}
+	if err := tc.loadCheckov(lf.Checkov, cacheDir); err != nil {
+		return fail(err)
+	}
 	// The mirror-only CLI configuration, read-only in the private copy
 	// (obligation (hr)): tofu reads no other.
 	cfg, err := TofuCLIConfig(tc.MirrorDir())
@@ -484,6 +487,14 @@ func (tc *Toolchain) Close() error {
 	if tc == nil || tc.private == "" {
 		return nil
 	}
+	// The site-packages of Checkov is sealed (directories 0500): each
+	// directory is given back to its owner first, links never followed.
+	_ = filepath.WalkDir(tc.private, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: the private directory this process created with os.MkdirTemp.
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700) //nolint:gosec // G302: a directory of the private copy, given back before its removal.
+		}
+		return nil
+	})
 	return os.RemoveAll(tc.private) //nolint:gosec // G703: the private directory this process created with os.MkdirTemp.
 }
 

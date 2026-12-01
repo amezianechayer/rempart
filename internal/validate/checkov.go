@@ -1,11 +1,18 @@
 package validate
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/amezianechayer/rempart/internal/validate/toolexec"
 )
 
 // Checkov is installed from wheels pinned in the lock (ADR 0016): this file
@@ -198,5 +205,70 @@ func checkCheckov(c lockCheckov, hosts []string, date string, minAge int) error 
 			}
 		}
 	}
+	return nil
+}
+
+// cacheWheels is the directory of the wheels in the cache (ADR 0016 D1),
+// shared with scripts/iac-tools.sh: wheels/<file>.
+const cacheWheels = "wheels"
+
+// loadCheckov installs Checkov in the private copy (ADR 0016 D3, D5, D6):
+// the interpreter of the first minor of the lock the host has, copied and
+// hashed; the fixed pyvenv.cfg; the wheels of that minor, each copied from
+// the cache and checked by its sum, then extracted against its RECORD; the
+// directories sealed. The tool checkov is that interpreter.
+func (tc *Toolchain) loadCheckov(c lockCheckov, cacheDir string) error {
+	minor := ""
+	for _, m := range c.Minors {
+		if _, err := os.Lstat(filepath.Join(pythonRoot, "usr/bin/python"+m)); err == nil {
+			minor = m
+			break
+		}
+	}
+	if minor == "" {
+		return toolchainErr("no python interpreter of a locked minor")
+	}
+	dir := filepath.Join(tc.private, "checkov")
+	site := filepath.Join(dir, "lib", "python"+minor, "site-packages")
+	for _, d := range []string{filepath.Join(dir, "bin"), site, filepath.Join(tc.private, "wheel")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return fmt.Errorf("validate: checkov directories: %w", err)
+		}
+	}
+	py := filepath.Join(dir, "bin", "python3")
+	sum, err := systemPython(minor, py)
+	if err != nil {
+		return err
+	}
+	if err := writePyvenv(dir, minor); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(site)
+	if err != nil {
+		return fmt.Errorf("validate: site-packages: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	b := newBudget()
+	for _, w := range c.Wheels {
+		if !slices.Contains(w.Minors, minor) {
+			continue
+		}
+		// The zip is read from a checked private copy only, removed after.
+		copyPath := filepath.Join(tc.private, "wheel", w.File)
+		if err := copyChecked(filepath.Join(cacheDir, cacheWheels, w.File), copyPath, w.SHA256, 0o400); err != nil {
+			return err
+		}
+		err := installWheel(copyPath, w, root, b)
+		if rerr := os.Remove(copyPath); err == nil && rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			err = fmt.Errorf("validate: wheel copy: %w", rerr)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := sealTree(filepath.Join(dir, "lib")); err != nil {
+		return fmt.Errorf("validate: seal site-packages: %w", err)
+	}
+	tc.tools["checkov"] = toolexec.Tool{Name: "checkov", Version: c.Version, Path: py, SHA256: sum}
 	return nil
 }

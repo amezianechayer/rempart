@@ -117,7 +117,28 @@ func newFixture(t *testing.T) fixture {
 			},
 		},
 	}
-	return fixture{cache: cache, lock: lock, bin: map[string][]byte{"tofu": tofu, "plugin": plugin}}
+	// ADR 0016: each wheel of the checkov section is a synthetic wheel in
+	// the cache, at wheels/<file>, with its sum in the lock; the interpreter
+	// is the one of a fake system root.
+	_, python := fakePythonRoot(t)
+	ws, _ := lock["checkov"].(map[string]any)["wheels"].([]any)
+	for _, x := range ws {
+		w, _ := x.(map[string]any)
+		name, _ := w["name"].(string)
+		version, _ := w["version"].(string)
+		file, _ := w["file"].(string)
+		pkg := strings.ReplaceAll(name, "-", "_")
+		b := wheelSpec{name: name, version: version, members: []member{{name: pkg + "/__init__.py", body: []byte("# " + file + "\n")}}}.build(t)
+		w["sha256"] = hexSum(b)
+		write("wheels/"+file, b)
+	}
+	return fixture{cache: cache, lock: lock, bin: map[string][]byte{"tofu": tofu, "plugin": plugin, "python": python}}
+}
+
+// wheelFile is the cache path of the wheel i of the checkov section.
+func wheelFile(f fixture, i int) string {
+	file, _ := wheelOf(f, i)["file"].(string)
+	return filepath.Join(f.cache, "wheels", file)
 }
 
 func (f fixture) json(t *testing.T) []byte {
@@ -195,6 +216,45 @@ func TestLoadToolchain(t *testing.T) {
 	}
 	if _, ok := tc.Tool("trivy"); ok {
 		t.Error("Tool(trivy) found: not in the lock")
+	}
+	// ADR 0016 D3, D5, D6: Checkov is the copy of the interpreter, its
+	// pyvenv.cfg and the site-packages of the wheels of the first minor of
+	// the host, all in the private copy, read-only.
+	checkov, ok := tc.Tool("checkov")
+	ckDir := filepath.Join(tc.private, "checkov")
+	if !ok || checkov.Version != "3.4.5" || checkov.Path != filepath.Join(ckDir, "bin", "python3") || checkov.SHA256 != hexSum(f.bin["python"]) {
+		t.Fatalf("Tool(checkov) = %+v, %v; want the private copy of the interpreter", checkov, ok)
+	}
+	if b, err := os.ReadFile(filepath.Join(ckDir, "pyvenv.cfg")); err != nil || !strings.Contains(string(b), "version = 3.11\n") { //nolint:gosec // G304: test path.
+		t.Errorf("pyvenv.cfg = %q, %v; want the minor 3.11", b, err)
+	}
+	site := filepath.Join(ckDir, "lib", "python3.11", "site-packages")
+	var installed []string
+	if err := filepath.WalkDir(site, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o222 != 0 {
+			t.Errorf("%s mode %v: want read-only", p, info.Mode())
+		}
+		if !d.IsDir() && strings.HasSuffix(p, "__init__.py") {
+			rel, _ := filepath.Rel(site, p)
+			installed = append(installed, filepath.ToSlash(rel))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(installed)
+	if want := []string{"checkov/__init__.py", "pyyaml/__init__.py", "rpds_py/__init__.py", "six/__init__.py"}; !slices.Equal(installed, want) {
+		t.Errorf("site-packages holds %q, want the wheels of 3.11 %q", installed, want)
+	}
+	if b, err := os.ReadFile(filepath.Join(site, "pyyaml", "__init__.py")); err != nil || !strings.Contains(string(b), "cp311") { //nolint:gosec // G304: test path.
+		t.Errorf("pyyaml of 3.11 = %q, %v; want the native wheel of 3.11", b, err)
 	}
 	// Obligation (hr), ADR 0015 D11: the paths the environment of a tool
 	// names come from the toolchain, under its one read-only root.
@@ -318,6 +378,35 @@ func TestLoadToolchain(t *testing.T) {
 		"tool_url_subdirectory": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2/sub/tofu_1.13.2_linux_amd64.zip"),
 		"tool_unknown_name":     set("name", "evil"),
 		"lock_version_1":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 1 },
+		// ADR 0016: a wheel missing or changed in the cache, a wheel its
+		// RECORD contradicts, no interpreter of a locked minor.
+		"wheel_missing": func(t *testing.T, f fixture) {
+			if err := os.Remove(wheelFile(f, 4)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"wheel_modified": func(t *testing.T, f fixture) {
+			if err := os.Chmod(wheelFile(f, 0), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(wheelFile(f, 0), []byte("evil"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"wheel_record_mismatch": func(t *testing.T, f fixture) {
+			w := wheelSpec{name: "six", version: "1.17.0", members: []member{{name: "six/__init__.py", body: []byte("x\n")}}}
+			w.skipRecord = []string{"six/__init__.py"}
+			w.extraRecord = []string{recordLine(member{name: "six/__init__.py", body: []byte("y\n")})}
+			b := w.build(t)
+			if err := os.Chmod(wheelFile(f, 4), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(wheelFile(f, 4), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wheelOf(f, 4)["sha256"] = hexSum(b)
+		},
+		"python_absent": func(t *testing.T, _ fixture) { pythonRoot = t.TempDir() },
 	}
 	for name, mutate := range refused {
 		t.Run(name, func(t *testing.T) {
