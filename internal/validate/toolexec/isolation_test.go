@@ -122,6 +122,8 @@ func goToolAction(action string, args []string) int {
 		return fail(err)
 	case "write":
 		return fail(os.WriteFile(arg(0), []byte("x"), 0o600))
+	case "exec":
+		return fail(exec.CommandContext(context.Background(), arg(0)).Run()) //nolint:gosec // G204: a binary the test placed.
 	case "ls":
 		entries, err := os.ReadDir(arg(0))
 		for _, e := range entries {
@@ -1087,6 +1089,63 @@ func TestIsolationReadOnlyRecursive(t *testing.T) {
 				if code := isolatedIn(t, m.ctx, s); code != 1 {
 					t.Errorf("%v on a submount of a read-only entry: exit %d, want 1", action, code)
 				}
+			}
+		})
+	}
+}
+
+// TestIsolationNoexecKept proves F12 of ADR 0015 (obligation (il)): the
+// read-only bind of an entry keeps the locked options of its source, noexec
+// among them: a binary of a noexec submount of a read-only entry does not run
+// in the tree of the tool, while the same binary in the entry itself runs
+// (control). The submount lives in a private mount namespace of a child
+// process (CAP_SYS_ADMIN needed).
+func TestIsolationNoexecKept(t *testing.T) {
+	requireIsolation(t)
+	private := os.Getenv("REMPART_TEST_NOEXEC")
+	if private == "" {
+		private = t.TempDir()
+	}
+	sub := filepath.Join(private, "noexec")
+	src, err := os.ReadFile("/bin/true")
+	if err != nil {
+		t.Skipf("no /bin/true to copy: %v", err)
+	}
+	if !inChild(t, []string{"REMPART_TEST_NOEXEC=" + private}, func() error {
+		if err := os.WriteFile(filepath.Join(private, "true"), src, 0o700); err != nil { //nolint:gosec // G306,G703: a binary of the test, in its temporary directory.
+			return err
+		}
+		if err := os.Mkdir(sub, 0o700); err != nil { //nolint:gosec // G703: under the temporary directory of this test, passed to its child.
+			return err
+		}
+		if err := syscall.Unshare(syscall.CLONE_NEWNS); err != nil {
+			return fmt.Errorf("unshare a mount namespace: %w", err)
+		}
+		if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
+			return err
+		}
+		if err := syscall.Mount("tmpfs", sub, "tmpfs", syscall.MS_NOEXEC, "size=4m,mode=0700"); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(sub, "true"), src, 0o700) //nolint:gosec // G306: a binary of the test.
+	}) {
+		return
+	}
+	tool, ws := selfTool(t), workspace(t)
+	if code := direct(t, tool, "exec", filepath.Join(sub, "true")); code != 1 {
+		t.Fatalf("witness: a binary of the noexec submount runs outside isolation (exit %d)", code)
+	}
+	for _, m := range layers() {
+		t.Run(m.name, func(t *testing.T) {
+			ok := isoSpec(t, ws, tool, "exec", filepath.Join(private, "true"))
+			ok.ReadOnly = []PrivateDir{{path: private}}
+			if code := isolatedIn(t, m.ctx, ok); code != 0 {
+				t.Fatalf("control: a binary of the read-only entry does not run under isolation (exit %d)", code)
+			}
+			s := isoSpec(t, ws, tool, "exec", filepath.Join(sub, "true"))
+			s.ReadOnly = []PrivateDir{{path: private}}
+			if code := isolatedIn(t, m.ctx, s); code != 1 {
+				t.Errorf("a binary of a noexec submount of a read-only entry: exit %d under isolation, want 1 (F12)", code)
 			}
 		})
 	}
