@@ -291,6 +291,18 @@ func TestStaticGateRefusesCodeExecution(t *testing.T) {
 		{name: "moved", extra: map[string]string{"infra/x.tf": "moved {\n  from = aws_vpc.a\n  to   = aws_vpc.b\n}\n"}, code: CodeStaticBlock},
 		{name: "provider_in_vendored_module", extra: map[string]string{"infra/modules/aws-network/p.tf": "provider \"aws\" {\n  region = \"eu-west-3\"\n}\n"}, code: CodeStaticBlock},
 		{name: "provider_unknown", extra: map[string]string{"infra/x.tf": "provider \"local\" {}\n"}, code: CodeStaticBlock},
+		// Review of M3-T03a, high finding 1 (T171): the test files of a module
+		// are judged in a closed list of their own.
+		{name: "test_provider", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "provider \"aws\" {\n  shared_config_files = [\"/etc/passwd\"]\n}\n"}, code: CodeStaticBlock},
+		{name: "test_remote_module", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "run \"a\" {\n  command = plan\n  module {\n    source = \"git::https://example.invalid/x.git\"\n  }\n}\n"}, code: CodeStaticModuleSource},
+		{name: "test_module_version", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "run \"a\" {\n  command = plan\n  module {\n    source  = \"./examples/basic\"\n    version = \"1.0.0\"\n  }\n}\n"}, code: CodeStaticModuleSource},
+		{name: "test_command_apply", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "run \"a\" {\n  command = apply\n}\n"}, code: CodeStaticAttribute},
+		{name: "test_command_default_apply", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "run \"a\" {\n  variables {\n    cidr = \"10.0.0.0/16\"\n  }\n}\n"}, code: CodeStaticAttribute},
+		{name: "test_plan_options", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "run \"a\" {\n  command = plan\n  plan_options {\n    refresh = true\n  }\n}\n"}, code: CodeStaticBlock},
+		{name: "test_mock_provider_source", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "mock_provider \"aws\" {\n  source = \"./mocks\"\n}\n"}, code: CodeStaticAttribute},
+		{name: "test_mock_provider_unknown", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "mock_provider \"local\" {}\n"}, code: CodeStaticBlock},
+		{name: "test_top_block", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "terraform {\n  required_version = \"1.13.2\"\n}\n"}, code: CodeStaticBlock},
+		{name: "test_top_attribute", mode: ModeModule, extra: map[string]string{"tests/a.tftest.hcl": "x = 1\n"}, code: CodeStaticAttribute},
 		{name: "provider_in_module_mode", mode: ModeModule, extra: map[string]string{"p.tf": "provider \"aws\" {\n  region = \"eu-west-3\"\n}\n"}, code: CodeStaticBlock, file: "p.tf"},
 		{name: "required_provider_source", extra: map[string]string{"infra/x.tf": "terraform {\n  required_providers {\n    local = {\n      source  = \"hashicorp/local\"\n      version = \"2.5.3\"\n    }\n  }\n}\n"}, code: CodeStaticAttribute},
 		{name: "required_provider_range", extra: map[string]string{"infra/x.tf": "terraform {\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 6.0\"\n    }\n  }\n}\n"}, code: CodeStaticAttribute},
@@ -423,6 +435,12 @@ func TestStaticGateModuleSources(t *testing.T) {
 	t.Run("module_mode_call_outside_examples", func(t *testing.T) {
 		files := with(goodModule(), map[string]string{"sub.tf": "module \"x\" {\n  source = \"./sub\"\n}\n"})
 		requireFinding(t, Static(moduleFS(files), ModeModule), CodeStaticModuleSource, "sub.tf")
+	})
+	t.Run("module_mode_test_local_example_admitted", func(t *testing.T) {
+		files := with(goodModule(), map[string]string{"tests/b.tftest.hcl": "variables {\n  cidr = \"10.0.0.0/16\"\n}\n\nmock_provider \"aws\" {\n  mock_resource \"aws_vpc\" {\n    defaults = {\n      id = \"vpc-1\"\n    }\n  }\n}\n\noverride_resource {\n  target = aws_vpc.this\n  values = {\n    id = \"vpc-2\"\n  }\n}\n\nrun \"example\" {\n  command = plan\n  module {\n    source = \"./examples/basic\"\n  }\n  assert {\n    condition     = true\n    error_message = \"x\"\n  }\n}\n"})
+		if got := Static(moduleFS(files), ModeModule); len(got) != 0 {
+			t.Errorf("admitted test file: %+v, want no finding", got)
+		}
 	})
 	t.Run("module_mode_other_example", func(t *testing.T) {
 		files := with(goodModule(), map[string]string{"examples/full/main.tf": "locals {}\n"})

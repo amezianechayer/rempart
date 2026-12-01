@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -158,16 +159,48 @@ func (g *gate) add(code, file string, line int, resource, message string) {
 	g.findings = append(g.findings, finding(code, "rempart", loopsdomain.SeverityCritical, resource, file, line, message))
 }
 
-// Static is the static gate of D7 on the tree fsys in mode m: files, blocks,
-// provider attributes, data sources and functions in closed lists, exception
-// annotations and scanner configuration files refused, the manifest of a
-// bundle checked. It returns every violation, sorted, all critical; nil when
-// the tree is admitted. No tool may run on a tree it refuses.
+// Snapshot is the tree as the gate read it, each admitted file read once: the
+// chain copies these bytes, never the tree again (review of M3-T03a, T172).
+type Snapshot struct {
+	entries []entry
+}
+
+// Digest is the digest of D5: the SHA-256 of the netstrings (path, content)
+// of every file read, sorted by path.
+func (s Snapshot) Digest() string {
+	var buf []byte
+	for _, e := range s.entries {
+		buf = appendNetstring(appendNetstring(buf, e.path), string(e.data))
+	}
+	sum := sha256.Sum256(buf)
+	return hex.EncodeToString(sum[:])
+}
+
+func appendNetstring(buf []byte, s string) []byte {
+	buf = strconv.AppendInt(buf, int64(len(s)), 10)
+	buf = append(buf, ':')
+	buf = append(buf, s...)
+	return append(buf, ',')
+}
+
+// Static is the static gate of D7 on the tree fsys in mode m (see Judge).
 func Static(fsys fs.FS, m Mode) []loopsdomain.Finding {
+	_, f := Judge(fsys, m)
+	return f
+}
+
+// Judge is the static gate of D7 on the tree fsys in mode m: files, blocks,
+// provider attributes, data sources and functions in closed lists, the test
+// files of a module in a closed list of their own, exception annotations and
+// scanner configuration files refused, the manifest of a bundle checked. It
+// returns the snapshot of the files it read and every violation, sorted, all
+// critical; nil when the tree is admitted. No tool may run on a tree it
+// refuses, nor on other bytes than the snapshot.
+func Judge(fsys fs.FS, m Mode) (Snapshot, []loopsdomain.Finding) {
 	g := &gate{mode: m, modules: map[string]bool{}}
 	if m != ModeBundle && m != ModeModule {
 		g.add(CodeStaticFile, ".", 0, "", "unknown mode of the tree")
-		return g.findings
+		return Snapshot{}, g.findings
 	}
 	entries := g.walk(fsys)
 	if m == ModeBundle {
@@ -179,10 +212,12 @@ func Static(fsys fs.FS, m Mode) []loopsdomain.Finding {
 			g.checkHCL(e)
 		}
 	}
+	slices.SortFunc(entries, func(a, b entry) int { return strings.Compare(a.path, b.path) })
+	snap := Snapshot{entries: entries}
 	if len(g.findings) == 0 {
-		return nil
+		return snap, nil
 	}
-	return loopsdomain.Sort(g.findings)
+	return snap, loopsdomain.Sort(g.findings)
 }
 
 // walk lists the tree, refuses what is not an admitted regular file and reads
@@ -379,7 +414,8 @@ func (g *gate) checkHCL(e entry) {
 	}
 	g.checkFunctions(e.path, body)
 	if e.kind == kindModuleTst {
-		return // run blocks and mock providers: annotations and functions only
+		g.checkTestFile(e.path, body)
+		return
 	}
 	for _, a := range sortedAttributes(body) {
 		g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, "", "attribute at the top of a file")
@@ -546,6 +582,78 @@ func (g *gate) checkModule(e entry, b *hclsyntax.Block, address string) {
 	if !ok {
 		g.add(CodeStaticModuleSource, e.path, line, address, "module source outside the closed list")
 	}
+}
+
+// Closed lists of the test files of a module (review of M3-T03a, T171).
+var (
+	testTopBlocks    = []string{"run", "variables", "mock_provider", "override_resource", "override_data", "override_module"}
+	testRunAttrs     = []string{"command", "expect_failures", "providers"}
+	testRunBlocks    = []string{"variables", "assert", "module"}
+	testMockBlocks   = []string{"mock_resource", "mock_data", "override_resource", "override_data"}
+	testModuleSource = "./examples/basic"
+)
+
+// checkTestFile judges a test file of a module: no provider block, every run
+// with command = plan written out (apply is the default), a module of a run
+// local to the module (its example), mock providers of the closed list
+// without a source.
+func (g *gate) checkTestFile(file string, body *hclsyntax.Body) {
+	for _, a := range sortedAttributes(body) {
+		g.add(CodeStaticAttribute, file, a.SrcRange.Start.Line, "", "attribute at the top of a test file")
+	}
+	for _, b := range body.Blocks {
+		line := b.TypeRange.Start.Line
+		address := strings.Join(append([]string{b.Type}, b.Labels...), ".")
+		switch {
+		case !slices.Contains(testTopBlocks, b.Type):
+			g.add(CodeStaticBlock, file, line, address, "block of a test file outside the closed list")
+		case b.Type == "run":
+			g.checkRun(file, b, address)
+		case b.Type == "mock_provider":
+			if _, ok := providerBodies[strings.Join(b.Labels, "")]; len(b.Labels) != 1 || !ok {
+				g.add(CodeStaticBlock, file, line, address, "mock provider outside the closed list")
+			}
+			for _, a := range sortedAttributes(b.Body) {
+				if a.Name != "alias" {
+					g.add(CodeStaticAttribute, file, a.SrcRange.Start.Line, address, "mock provider attribute outside the closed list")
+				}
+			}
+			for _, nb := range b.Body.Blocks {
+				if !slices.Contains(testMockBlocks, nb.Type) {
+					g.add(CodeStaticBlock, file, nb.TypeRange.Start.Line, address, "mock provider block outside the closed list")
+				}
+			}
+		}
+	}
+}
+
+func (g *gate) checkRun(file string, b *hclsyntax.Block, address string) {
+	command, ok := b.Body.Attributes["command"]
+	if !ok || !isPlanTraversal(command.Expr) {
+		g.add(CodeStaticAttribute, file, b.TypeRange.Start.Line, address, "run without command = plan")
+	}
+	for _, a := range sortedAttributes(b.Body) {
+		if !slices.Contains(testRunAttrs, a.Name) {
+			g.add(CodeStaticAttribute, file, a.SrcRange.Start.Line, address, "run attribute outside the closed list")
+		}
+	}
+	for _, nb := range b.Body.Blocks {
+		switch {
+		case !slices.Contains(testRunBlocks, nb.Type):
+			g.add(CodeStaticBlock, file, nb.TypeRange.Start.Line, address, "run block outside the closed list")
+		case nb.Type == "module":
+			src, err := literalString(nb.Body.Attributes["source"])
+			if err != nil || src != testModuleSource || len(nb.Body.Attributes) != 1 || len(nb.Body.Blocks) != 0 {
+				g.add(CodeStaticModuleSource, file, nb.TypeRange.Start.Line, address, "module of a run outside the example of the module")
+			}
+		}
+	}
+}
+
+// isPlanTraversal reports whether expr is the bare keyword plan.
+func isPlanTraversal(expr hclsyntax.Expression) bool {
+	t, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	return ok && len(t.Traversal) == 1 && t.Traversal.RootName() == "plan"
 }
 
 // literalString returns the value of an attribute holding a literal string.

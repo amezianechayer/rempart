@@ -49,7 +49,14 @@ func runCheckCommand(args []string, stdout, stderr io.Writer) int {
 	if *module {
 		mode = validate.ModeModule
 	}
-	tree := os.DirFS(dir)
+	// os.Root: no path and no link of the tree leads out of it (T172).
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, name+": not a directory: "+checkUsage)
+		return exitUsage
+	}
+	defer func() { _ = root.Close() }()
+	tree := root.FS()
 	var report vdomain.Report
 	if *static {
 		report = validate.StaticReport(validate.Static(tree, mode))
@@ -58,7 +65,7 @@ func runCheckCommand(args []string, stdout, stderr io.Writer) int {
 		defer func() { _ = tc.Close() }()
 		r, err := validate.Run(context.Background(), tc, tree, validate.Options{Mode: mode, Timeout: checkToolTimeout, MaxOutputBytes: checkMaxOutput})
 		if err != nil {
-			_, _ = fmt.Fprintln(stderr, name+": check: "+err.Error())
+			_, _ = fmt.Fprintln(stderr, name+": check failed") // fixed text: an error may name a path of the tree
 			return exitRefused
 		}
 		report = r

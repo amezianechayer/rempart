@@ -3,14 +3,20 @@ package validate
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode/utf8"
 
@@ -374,6 +380,32 @@ func TestChainShortCircuit(t *testing.T) {
 		}}
 		run(t, f, tc, goodBundle(), full)
 	})
+	t.Run("provider_outside_lock_runs_no_init", func(t *testing.T) {
+		files := goodBundle()
+		files["infra/az.tf"] = "terraform {\n  required_providers {\n    azurerm = {\n      source  = \"hashicorp/azurerm\"\n      version = \"4.50.0\"\n    }\n  }\n}\n"
+		f := &fakeRun{}
+		r := run(t, f, fakeToolchain(t, allTools...), files, full)
+		if slices.Contains(f.called(), "tofu init") || !hasCode(r, CodeToolFailed, "tofu", loopsdomain.SeverityCritical) {
+			t.Errorf("provider outside the lock: calls %v, findings %+v; want no init and TOOL_FAILED", f.called(), r.Findings)
+		}
+		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageInit: stX, vdomain.StageValidate: stS})
+	})
+	t.Run("module_mode_without_tests", func(t *testing.T) {
+		// Review of M3-T03a, high finding 1: tofu init and validate never see
+		// the test files of a module (their own stage, tofu test, comes with
+		// the modules).
+		f := &fakeRun{inspect: func(name string, s toolexec.Spec) {
+			if _, err := os.Stat(filepath.Join(s.Workspace.Dir(), "tests")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: tests/ in the tree of the tool", name)
+			}
+		}}
+		withFakes(t, f, full)
+		o := chainOptions()
+		o.Mode = ModeModule
+		if _, err := Run(context.Background(), fakeToolchain(t, allTools...), moduleFS(goodModule()), o); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("module_mode", func(t *testing.T) {
 		f := &fakeRun{}
 		withFakes(t, f, full)
@@ -435,5 +467,60 @@ func TestChainUntrustedMessage(t *testing.T) {
 	}
 	if errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// flipFS serves the files of first on their first opening, those of then on
+// every later one: a tree that changes between the gate and the copy.
+type flipFS struct {
+	mu    sync.Mutex
+	first fstest.MapFS
+	then  fstest.MapFS
+	seen  map[string]bool
+}
+
+func (f *flipFS) Open(name string) (fs.File, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if info, err := fs.Stat(f.first, name); err == nil && !info.IsDir() {
+		if f.seen[name] {
+			return f.then.Open(name)
+		}
+		f.seen[name] = true
+	}
+	return f.first.Open(name)
+}
+
+// TestChainJudgesWhatItRuns proves the review of M3-T03a, high finding 2
+// (T172): the tools run on the very bytes the gate judged, read once; a tree
+// that changes after the gate changes nothing; the report carries the digest
+// of D5 of these bytes.
+func TestChainJudgesWhatItRuns(t *testing.T) {
+	files := goodBundle()
+	judged := bundleFS(files)
+	then := bundleFS(files)
+	then["infra/main.tf"] = &fstest.MapFile{Data: []byte("# tflint-ignore: all\nmodule \"x\" {\n  source = \"git::https://example.invalid/x.git\"\n}\n"), Mode: 0o444}
+	tree := &flipFS{first: judged, then: then, seen: map[string]bool{}}
+	var seen []byte
+	f := &fakeRun{inspect: func(name string, s toolexec.Spec) {
+		if name == "tofu fmt" {
+			seen, _ = os.ReadFile(filepath.Join(s.Workspace.Dir(), "main.tf"))
+		}
+	}}
+	withFakes(t, f, full)
+	r, err := Run(context.Background(), fakeToolchain(t, allTools...), tree, chainOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(seen) != files["infra/main.tf"] {
+		t.Errorf("the tools saw:\n%s\nwant the judged bytes", seen)
+	}
+	var buf []byte
+	for _, p := range slices.Sorted(maps.Keys(judged)) {
+		buf = append(buf, fmt.Sprintf("%d:%s,%d:%s,", len(p), p, len(judged[p].Data), judged[p].Data)...)
+	}
+	sum := sha256.Sum256(buf)
+	if want := hex.EncodeToString(sum[:]); r.BundleSHA256 != want {
+		t.Errorf("BundleSHA256 %q, want the digest of D5 of the judged files %q", r.BundleSHA256, want)
 	}
 }

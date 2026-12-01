@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -64,15 +63,20 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 	if (o.Mode != ModeBundle && o.Mode != ModeModule) || o.Timeout <= 0 || o.MaxOutputBytes <= 0 {
 		return vdomain.Report{}, errors.New("validate: invalid chain options")
 	}
-	roots := chainRoots(bundle, o.Mode)
-	static := Static(bundle, o.Mode)
+	snap, static := Judge(bundle, o.Mode)
+	roots := chainRoots(snap, o.Mode)
 	stages := []vdomain.StageResult{{Stage: vdomain.StageStatic, Status: statusOf(static, false)}}
 	all := slices.Clone(static)
+	finish := func() vdomain.Report {
+		r := withStages(all, stages)
+		r.BundleSHA256 = snap.Digest()
+		return r
+	}
 	if len(static) > 0 {
 		for _, r := range roots {
 			stages = append(stages, skipped(r, o.Mode, append(slices.Clone(toolStages), portStages...))...)
 		}
-		return withStages(all, stages), nil
+		return finish(), nil
 	}
 	iso := probeIsolation(ctx)
 	blocked := false
@@ -81,13 +85,13 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 			stages = append(stages, skipped(root, o.Mode, append(slices.Clone(toolStages), portStages...))...)
 			continue
 		}
-		rs, f, b, err := runRoot(ctx, tc, bundle, root, iso, o)
+		rs, f, b, err := runRoot(ctx, tc, snap, root, iso, o)
 		if err != nil {
 			return vdomain.Report{}, err
 		}
 		stages, all, blocked = append(stages, rs...), append(all, f...), b
 	}
-	return withStages(all, stages), nil
+	return finish(), nil
 }
 
 // StaticReport is the report of the static gate alone (rempart check
@@ -102,15 +106,15 @@ func withStages(all []loopsdomain.Finding, stages []vdomain.StageResult) vdomain
 	return r
 }
 
-// chainRoots are the roots of the tree: the roots of a bundle present, in
-// their order, or the module itself.
-func chainRoots(bundle fs.FS, m Mode) []string {
+// chainRoots are the roots of the snapshot: the roots of a bundle present,
+// in their order, or the module itself.
+func chainRoots(snap Snapshot, m Mode) []string {
 	if m == ModeModule {
 		return []string{"."}
 	}
 	var out []string
 	for _, r := range bundleRoots {
-		if info, err := fs.Stat(bundle, r); err == nil && info.IsDir() {
+		if slices.ContainsFunc(snap.entries, func(e entry) bool { return strings.HasPrefix(e.path, r+"/") }) {
 			out = append(out, r)
 		}
 	}
@@ -183,7 +187,7 @@ type rootRun struct {
 	root string
 }
 
-func runRoot(ctx context.Context, tc *Toolchain, bundle fs.FS, root string, iso toolexec.Isolation, o Options) ([]vdomain.StageResult, []loopsdomain.Finding, bool, error) {
+func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso toolexec.Isolation, o Options) ([]vdomain.StageResult, []loopsdomain.Finding, bool, error) {
 	label := rootLabel(root, o.Mode)
 	var stages []vdomain.StageResult
 	var all []loopsdomain.Finding
@@ -205,20 +209,12 @@ func runRoot(ctx context.Context, tc *Toolchain, bundle fs.FS, root string, iso 
 		rest(vdomain.StageInit)
 		return stages, all, true, nil
 	}
-	rootFS := bundle
-	if root != "." {
-		sub, err := fs.Sub(bundle, root)
-		if err != nil {
-			return nil, nil, false, fmt.Errorf("validate: root %s: %w", root, err)
-		}
-		rootFS = sub
-	}
 	ws, err := toolexec.NewWorkspace()
 	if err != nil {
 		return nil, nil, false, err
 	}
 	defer func() { _ = ws.Close() }()
-	lockErr, err := fillWorkspace(ws, rootFS, tc)
+	lockErr, err := fillWorkspace(ws, snap, root, tc)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -228,9 +224,10 @@ func runRoot(ctx context.Context, tc *Toolchain, bundle fs.FS, root string, iso 
 		rest(vdomain.StageInit)
 		return stages, all, true, ctx.Err()
 	}
-	init := rr.run("tofu", []string{"init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"}, tc.tofuEnv(), true, []int{0}, "")
-	if lockErr {
-		init = stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, "tofu", "provider outside the lock of the repository")}, failed: true}
+	// No tool on a root whose providers are outside the lock.
+	init := stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, "tofu", "provider outside the lock of the repository")}, failed: true}
+	if !lockErr {
+		init = rr.run("tofu", []string{"init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"}, tc.tofuEnv(), true, []int{0}, "")
 	}
 	if result(vdomain.StageInit, init, "tofu") {
 		rest(vdomain.StageValidate)
@@ -277,30 +274,31 @@ func runRoot(ctx context.Context, tc *Toolchain, bundle fs.FS, root string, iso 
 	return stages, all, false, nil
 }
 
-// fillWorkspace writes every file of the root into the tree of ws, but the
-// lock file of the root, which is rendered from the lock of the repository
-// for the providers the root requires (obligation (hm)); lockErr when a
-// required provider is outside the lock.
-func fillWorkspace(ws *toolexec.Workspace, rootFS fs.FS, tc *Toolchain) (lockErr bool, err error) {
+// fillWorkspace writes the files of the root from the snapshot of the gate,
+// never from the tree again (T172): every file but the lock file of the root,
+// which is rendered from the lock of the repository for the providers the
+// root requires (obligation (hm)), and but the test files of a module, whose
+// stage (tofu test) comes with the modules (T171). lockErr when a required
+// provider is outside the lock.
+func fillWorkspace(ws *toolexec.Workspace, snap Snapshot, root string, tc *Toolchain) (lockErr bool, err error) {
 	var sources []string
-	err = fs.WalkDir(rootFS, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	for _, e := range snap.entries {
+		rel := e.path
+		if root != "." {
+			var ok bool
+			if rel, ok = strings.CutPrefix(e.path, root+"/"); !ok {
+				continue
+			}
 		}
-		if d.IsDir() || path.Base(p) == ".terraform.lock.hcl" {
-			return nil
+		if e.kind == kindLock || e.kind == kindModuleTst || e.kind == kindManifest {
+			continue
 		}
-		data, err := fs.ReadFile(rootFS, p)
-		if err != nil {
-			return err
+		if e.kind == kindRootTF || e.kind == kindModuleTF {
+			sources = append(sources, requiredSources(e.path, e.data)...)
 		}
-		if strings.HasSuffix(p, ".tf") {
-			sources = append(sources, requiredSources(p, data)...)
+		if err := ws.WriteFile(rel, e.data); err != nil {
+			return false, fmt.Errorf("validate: workspace: %w", err)
 		}
-		return ws.WriteFile(p, data)
-	})
-	if err != nil {
-		return false, fmt.Errorf("validate: workspace: %w", err)
 	}
 	slices.Sort(sources)
 	sources = slices.Compact(sources)
