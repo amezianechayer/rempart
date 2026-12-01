@@ -51,7 +51,7 @@ func TestCheckovSysPathClosed(t *testing.T) {
 	defer func() { _ = ws.Close() }()
 	res, err := toolexec.Run(context.Background(), toolexec.Spec{
 		Tool: tool, Workspace: ws, ReadOnly: tc.ReadOnlyRoots(), Timeout: time.Minute, MaxStdout: 1 << 20, MaxStderr: 1 << 20,
-		Args: []string{"-I", "-B", "-c", "import sys, json, checkov; print(json.dumps({'path': sys.path, 'isolated': sys.flags.isolated, 'bytecode': sys.flags.dont_write_bytecode, 'checkov': checkov.__file__}))"},
+		Args: []string{"-I", "-B", "-c", "import sys, os, json, checkov; print(json.dumps({'path': sys.path, 'isolated': sys.flags.isolated, 'bytecode': sys.flags.dont_write_bytecode, 'checkov': checkov.__file__, 'home': sorted(os.listdir(os.path.expanduser('~')))}))"},
 	})
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("python under isolation: %v, exit %d, stderr %s", err, res.ExitCode, res.Stderr)
@@ -61,6 +61,7 @@ func TestCheckovSysPathClosed(t *testing.T) {
 		Isolated int
 		Bytecode int
 		Checkov  string
+		Home     []string
 	}
 	if err := json.Unmarshal(res.Stdout, &got); err != nil {
 		t.Fatalf("output %q: %v", res.Stdout, err)
@@ -72,6 +73,11 @@ func TestCheckovSysPathClosed(t *testing.T) {
 	}
 	if got.Isolated != 1 || got.Bytecode != 1 {
 		t.Errorf("flags isolated %d, dont_write_bytecode %d; want 1 and 1", got.Isolated, got.Bytecode)
+	}
+	// Review of M3-T03c: Checkov reads a .checkov.yaml of HOME; the HOME
+	// of the tool is empty.
+	if len(got.Home) != 0 {
+		t.Errorf("HOME of the tool holds %q, want nothing", got.Home)
 	}
 	if !strings.HasPrefix(got.Checkov, site+"/") {
 		t.Errorf("checkov imported from %q, want the private site-packages", got.Checkov)

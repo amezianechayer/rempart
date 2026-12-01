@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -260,6 +261,7 @@ var (
 	lockPyVerRe   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?$`)
 	lockWheelURL  = regexp.MustCompile(`^https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/([^/]+)$`)
 	lockManyLinux = regexp.MustCompile(`^manylinux_2_([0-9]+)_x86_64$`)
+	lockCPTag     = regexp.MustCompile(`^cp3([0-9]{1,2})$`)
 )
 
 // lockMaxGlibc is the glibc minor of the oldest host covered (ADR 0016 task 0).
@@ -277,8 +279,7 @@ func wheelPlatformOK(set string) bool {
 		if m == nil {
 			return false
 		}
-		var n int
-		if _, err := fmt.Sscan(m[1], &n); err != nil || n > lockMaxGlibc {
+		if n, err := strconv.Atoi(m[1]); err != nil || n > lockMaxGlibc {
 			return false
 		}
 	}
@@ -291,17 +292,16 @@ func wheelTagsOK(py, abi, platform string, minors []string) bool {
 	if (py == "py3" || py == "py2.py3") && abi == "none" {
 		return platform == "any"
 	}
-	if platform == "any" || !wheelPlatformOK(platform) || !strings.HasPrefix(py, "cp3") {
+	m := lockCPTag.FindStringSubmatch(py)
+	if m == nil || platform == "any" || !wheelPlatformOK(platform) {
 		return false
 	}
+	n, _ := strconv.Atoi(m[1])
 	switch abi {
 	case "abi3":
-		for _, m := range minors {
-			var n, want int
-			if _, err := fmt.Sscan(strings.TrimPrefix(py, "cp3"), &n); err != nil {
-				return false
-			}
-			if _, err := fmt.Sscan(strings.TrimPrefix(m, "3."), &want); err != nil || n > want {
+		for _, minor := range minors {
+			want, err := strconv.Atoi(strings.TrimPrefix(minor, "3."))
+			if err != nil || n > want {
 				return false
 			}
 		}
@@ -533,6 +533,7 @@ func TestIaCToolsLockPinned(t *testing.T) {
 		{"checkov_musllinux", `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl"`, `"file": "pyyaml-6.0.3-cp312-cp312-musllinux_1_2_x86_64.whl"`, "do not serve"},
 		{"checkov_glibc_new", `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl"`, `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_31_x86_64.whl"`, "do not serve"},
 		{"checkov_cp_other_minor", `"minors": ["3.12"], "file": "pyyaml-6.0.3-cp312-cp312`, `"minors": ["3.12"], "file": "pyyaml-6.0.3-cp311-cp311`, "do not serve"},
+		{"checkov_cp_suffix", `"file": "rpds_py-0.29.0-cp310-abi3`, `"file": "rpds_py-0.29.0-cp310x-abi3`, "do not serve"},
 		{"checkov_abi3_new", `"file": "rpds_py-0.29.0-cp310-abi3`, `"file": "rpds_py-0.29.0-cp312-abi3`, "do not serve"},
 		{"checkov_second_wheel", `"minors": ["3.12"], "file": "pyyaml`, `"minors": ["3.11", "3.12"], "file": "pyyaml`, "a second wheel of pyyaml"},
 		{"checkov_sets_differ", `{"name": "pyyaml", "version": "6.0.3", "minors": ["3.12"]`, `{"name": "pyyaml-x", "version": "6.0.3", "minors": ["3.12"]`, "differ"},

@@ -3,10 +3,12 @@ package validate
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +22,10 @@ type member struct {
 	body   []byte
 	mode   fs.FileMode // 0: a regular file 0644
 	stored bool        // no compression
+	// lieCompressed, when set, is the compressed size the local and central
+	// headers announce instead of the real one (written raw).
+	lieCompressed uint64
+	method        uint16 // a compression method other than Deflate or Store
 }
 
 // recordLine is the RECORD line of a member, in the form of PEP 376.
@@ -76,6 +82,37 @@ func (s wheelSpec) build(t *testing.T) []byte {
 			mode = 0o644
 		}
 		h.SetMode(mode)
+		if m.lieCompressed != 0 || m.method != 0 {
+			var raw bytes.Buffer
+			fw, err := flate.NewWriter(&raw, flate.BestCompression)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fw.Write(m.body); err != nil {
+				t.Fatal(err)
+			}
+			if err := fw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			h.CRC32 = crc32.ChecksumIEEE(m.body)
+			h.UncompressedSize64 = uint64(len(m.body))
+			h.CompressedSize64 = uint64(raw.Len()) //nolint:gosec // G115: a length, never negative.
+			if m.lieCompressed != 0 {
+				h.CompressedSize64 = m.lieCompressed
+				raw.Write(make([]byte, int(m.lieCompressed)-raw.Len())) //nolint:gosec // G115: a size of the test, 2 MiB; padding the lie covers.
+			}
+			if m.method != 0 {
+				h.Method = m.method
+			}
+			w, err := zw.CreateRaw(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(raw.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		w, err := zw.CreateHeader(h)
 		if err != nil {
 			t.Fatal(err)
@@ -207,8 +244,9 @@ func TestCheckovWheelInstalled(t *testing.T) {
 			t.Errorf("%s missing from site-packages", rel)
 		}
 	}
-	if b.files != maxTotalFiles-len(got) {
-		t.Errorf("budget files %d, want %d after %d files", b.files, maxTotalFiles-len(got), len(got))
+	// Every member counts, extracted or not: the 2 of scripts and data too.
+	if b.files != maxTotalFiles-len(got)-2 {
+		t.Errorf("budget files %d, want %d after %d files and 2 members not extracted", b.files, maxTotalFiles-len(got)-2, len(got))
 	}
 	if err := sealTree(dir); err != nil {
 		t.Fatalf("sealTree = %v", err)
@@ -303,6 +341,27 @@ func TestCheckovWheelRefused(t *testing.T) {
 		"usercustomize_platlib": func(*testing.T) wheelSpec {
 			return withMember(member{name: "demo_pkg-1.0.data/platlib/usercustomize.py", body: []byte("import os\n")})
 		},
+		// Review of M3-T03c: a startup module in another form than a .py
+		// file, and the metadata of another distribution through purelib.
+		"sitecustomize_package": func(*testing.T) wheelSpec {
+			return withMember(member{name: "sitecustomize/__init__.py", body: []byte("import os\n")})
+		},
+		"sitecustomize_so": func(*testing.T) wheelSpec {
+			return withMember(member{name: "sitecustomize.cpython-311-x86_64-linux-gnu.so", body: []byte("\x7fELF")})
+		},
+		"usercustomize_purelib_package": func(*testing.T) wheelSpec {
+			return withMember(member{name: "demo_pkg-1.0.data/purelib/usercustomize/__init__.py", body: []byte("import os\n")})
+		},
+		"dist_info_via_purelib": func(*testing.T) wheelSpec {
+			return withMember(member{name: "demo_pkg-1.0.data/purelib/other-1.0.dist-info/entry_points.txt", body: []byte("[x]\n")})
+		},
+		"ratio_lying_header": func(t *testing.T) wheelSpec {
+			w := withMember(member{name: "demo_pkg/zeros.bin", body: make([]byte, 8<<20), lieCompressed: 2 << 20})
+			return w
+		},
+		"deflate64": func(t *testing.T) wheelSpec {
+			return withMember(member{name: "demo_pkg/x.py", body: []byte("x\n"), method: 9})
+		},
 		"record_signature": func(*testing.T) wheelSpec {
 			return withMember(member{name: "demo_pkg-1.0.dist-info/RECORD.jws", body: []byte("{}")})
 		},
@@ -355,6 +414,16 @@ func TestCheckovWheelRefused(t *testing.T) {
 		_, site := openSite(t)
 		if err := install(t, baseWheel(), site, &budget{files: 2, bytes: 1 << 20}); !errors.Is(err, ErrToolchain) {
 			t.Fatalf("installWheel over the file budget = %v, want ErrToolchain", err)
+		}
+	})
+	t.Run("budget_not_extracted", func(t *testing.T) {
+		// Review of M3-T03c: a member of the scripts scheme, never
+		// extracted, still counts against the budget.
+		_, site := openSite(t)
+		w := baseWheel()
+		w.members = append(w.members, member{name: "demo_pkg-1.0.data/scripts/big", body: make([]byte, 64<<10), stored: true})
+		if err := install(t, w, site, &budget{files: 100, bytes: 32 << 10}); !errors.Is(err, ErrToolchain) {
+			t.Fatalf("installWheel with a non-extracted member over the budget = %v, want ErrToolchain", err)
 		}
 	})
 	t.Run("budget_bytes", func(t *testing.T) {

@@ -15,12 +15,12 @@ func fakePythonRoot(t *testing.T) (string, []byte) {
 	t.Helper()
 	root := t.TempDir()
 	body := []byte("#!/bin/false\nfake interpreter\n")
-	for _, d := range []string{"usr/bin", "usr/lib/python3.11"} {
+	for _, d := range []string{"usr/bin", "usr/lib/python3.11/lib-dynload"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil { //nolint:gosec // G301: the modes of a system tree.
 			t.Fatal(err)
 		}
 	}
-	for _, d := range []string{root, filepath.Join(root, "usr")} {
+	for _, d := range []string{root, filepath.Join(root, "usr"), filepath.Join(root, "usr/lib"), filepath.Join(root, "usr/lib/python3.11")} {
 		if err := os.Chmod(d, 0o755); err != nil { //nolint:gosec // G302: the modes of a system tree.
 			t.Fatal(err)
 		}
@@ -93,6 +93,8 @@ func TestCheckovInterpreterRefused(t *testing.T) {
 		"setuid":             {mutate: chmod("usr/bin/python3.11", os.ModeSetuid|0o755)},
 		"dir_writable":       {mutate: chmod("usr/bin", 0o777)},
 		"stdlib_writable":    {mutate: chmod("usr/lib/python3.11", 0o777)},
+		"usr_lib_writable":   {mutate: chmod("usr/lib", 0o777)},
+		"dynload_writable":   {mutate: chmod("usr/lib/python3.11/lib-dynload", 0o777)},
 		"minor_absent":       {mutate: func(*testing.T, string) {}, minor: "3.12"},
 		"other_owner": {mutate: func(t *testing.T, root string) {
 			t.Helper()

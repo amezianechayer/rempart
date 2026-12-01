@@ -3,6 +3,7 @@ package validate
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -409,7 +410,18 @@ func (rr rootRun) checkov() stageOutcome {
 		return out
 	}
 	single := bytes.HasPrefix(bytes.TrimLeft(out.stdout, " \t\r\n"), []byte("{"))
-	if !single || (len(out.findings) > 0) != (out.code == 1) {
+	// summary.failed is the number of failed checks (review of M3-T03c).
+	var report struct {
+		Results struct {
+			FailedChecks []json.RawMessage `json:"failed_checks"`
+		} `json:"results"`
+		Summary struct {
+			Failed *int `json:"failed"`
+		} `json:"summary"`
+	}
+	counted := single && json.Unmarshal(out.stdout, &report) == nil && report.Summary.Failed != nil &&
+		*report.Summary.Failed == len(report.Results.FailedChecks)
+	if !counted || (len(out.findings) > 0) != (out.code == 1) {
 		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, "checkov", "exit code of checkov against its output")}, failed: true}
 	}
 	return out

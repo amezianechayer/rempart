@@ -44,6 +44,15 @@ func TestCheckovExitCodes(t *testing.T) {
 			status: stX, code: CodeToolOutputInvalid,
 		},
 		"empty": {res: fakeResult{code: 0}, status: stX, code: CodeToolOutputInvalid},
+		// Review of M3-T03c: summary.failed is the number of failed checks.
+		"summary_failed_mismatch": {
+			res:    fakeResult{code: 0, stdout: `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"failed":2,"parsing_errors":0,"resource_count":2}}`},
+			status: stX, code: CodeToolOutputInvalid,
+		},
+		"summary_failed_missing": {
+			res:    fakeResult{code: 0, stdout: `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":2}}`},
+			status: stX, code: CodeToolOutputInvalid,
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -73,5 +82,18 @@ func TestCheckovExitCodes(t *testing.T) {
 				t.Errorf("findings %+v, want %s from checkov, %s", r.Findings, c.code, sev)
 			}
 		})
+	}
+}
+
+// TestCheckovConfigNeverInTree proves the mitigation of the implicit
+// configuration of Checkov (review of M3-T03c): a .checkov.yaml or
+// .checkov.yml of a bundle, which could skip checks or soft fail, is refused
+// by the static gate and never reaches the tree of the tool.
+func TestCheckovConfigNeverInTree(t *testing.T) {
+	for _, name := range []string{"infra/.checkov.yaml", "infra/.checkov.yml", ".checkov.yaml"} {
+		_, findings := Judge(bundleFS(with(goodBundle(), map[string]string{name: "soft-fail: true\n"})), ModeBundle)
+		if len(find(findings, CodeStaticFile)) == 0 {
+			t.Errorf("%s: findings %+v, want STATIC_FILE", name, findings)
+		}
 	}
 }

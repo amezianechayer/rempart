@@ -499,7 +499,11 @@ PLATFORMS = ["manylinux_2_%d_x86_64" % n for n in range(MAX_GLIBC, 4, -1)] + [
 def lock_checkov(version):
     if not full(PYVER, version):
         fail("version de Checkov invalide", 2)
-    r = subprocess.run([sys.executable, "-m", "pip", "--version"], capture_output=True, text=True)
+    # pip isolated (review of M3-T03c): no configuration file, no PIP_*
+    # variable, no current directory on sys.path.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PIP_") and not k.startswith("PYTHON")}
+    pip = [sys.executable, "-I", "-m", "pip", "--isolated"]
+    r = subprocess.run(pip + ["--version"], capture_output=True, text=True, env=env, cwd="/")
     m = re.match(r"pip ([0-9]+)\.", r.stdout or "")
     if r.returncode != 0 or m is None or int(m.group(1)) < 26:
         fail("pip 26 ou plus requis (option --uploaded-prior-to) : lancer le script depuis un venv qui l'a", 2)
@@ -509,13 +513,13 @@ def lock_checkov(version):
     files = {}
     for minor in MINORS:
         d = tempfile.mkdtemp(dir=os.path.join(cache, "tmp") if os.path.isdir(os.path.join(cache, "tmp")) else None)
-        cmdline = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check", "--no-cache-dir",
+        cmdline = pip + ["download", "--disable-pip-version-check", "--no-cache-dir",
                    "--only-binary=:all:", "--dest", d, "--python-version", minor, "--implementation", "cp",
                    "--abi", "cp3" + minor[2:], "--abi", "abi3", "--abi", "none",
                    "--uploaded-prior-to", cutoff.isoformat() + "T00:00:00Z"]
         for plat in PLATFORMS + ["any"]:
             cmdline += ["--platform", plat]
-        if subprocess.run(cmdline + ["checkov==" + version], stdout=subprocess.DEVNULL).returncode != 0:
+        if subprocess.run(cmdline + ["checkov==" + version], stdout=subprocess.DEVNULL, env=env, cwd="/").returncode != 0:
             fail("résolution de checkov %s pour %s échouée" % (version, minor))
         for f in sorted(os.listdir(d)):
             path = os.path.join(d, f)

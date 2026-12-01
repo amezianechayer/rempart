@@ -177,6 +177,7 @@ func installWheel(wheel string, w lockWheel, site *os.Root, b *budget) error
 - **D7** : la cohérence entre code de sortie et sortie est portée par la chaîne (`rootRun.checkov`), comme pour `tofu validate` ; le décodeur et sa parité Python sont inchangés.
 - **Vérification 9** : `TestCheckovInstallMatchesPip` exclut aussi `RECORD` (réécrit par pip) et `share/` (schéma `data`, jamais extrait selon l'écart de la tâche 0).
 - **D3, rapport** : la mineure n'est pas encore portée par le rapport ; obligation (jb) de `docs/STATUS.md`.
+- **Revue de M3-T03c** (PASS, 2026-12-01) : D5 étape 5 étendue à tout module de démarrage à la racine (`sitecustomize` ou `usercustomize` en paquet ou en module d'extension) ; D5 étape 8 : décompression par Rempart (Store et Deflate seuls) avec rapport jugé sur les octets compressés réellement lus, sur le membre entier (une fenêtre de Deflate dépasse brièvement 100 sur les roues réelles), budget imputé à tout membre ; destination d'un membre `purelib` ou `platlib` jamais dans un `.dist-info` ou un `.data` ; D3 : `/usr/lib` et `lib-dynload` contrôlés ; D6 : Checkov lit `.checkov.yaml` dans `-d`, le répertoire courant et `HOME` (T183), atténué par l'arbre fermé et un `HOME` vide ; D7 : `summary.failed` présent et égal au nombre d'échecs ; D9 : `pip` lancé par `-I -m pip --isolated`, sans variable `PIP_*` ni `PYTHON*`, depuis `/`.
 
 ## Questions à l'humain
 1. Option (b), roues décompressées par Rempart à chaque chargement, plutôt que (a) venv installé par pip ? Recommandation : **oui**.

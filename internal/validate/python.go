@@ -34,7 +34,7 @@ func systemPython(minor, dst string) (string, error) {
 	if !slices.Contains(checkovMinors, minor) {
 		return "", toolchainErr("python minor")
 	}
-	for _, d := range []string{"", "usr", "usr/bin", "usr/lib/python" + minor} {
+	for _, d := range []string{"", "usr", "usr/bin", "usr/lib", "usr/lib/python" + minor, "usr/lib/python" + minor + "/lib-dynload"} {
 		info, err := os.Lstat(filepath.Join(pythonRoot, d))
 		if err != nil || !info.IsDir() || !systemTrusted(info) {
 			return "", toolchainErr("python directory")

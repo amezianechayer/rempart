@@ -18,14 +18,14 @@ const (
 	 {"severity":"error","summary":"Unsupported argument","detail":"x","range":{"filename":"main.tf","start":{"line":3}}},
 	 {"severity":"warning","summary":"Deprecated","detail":"y","range":{"filename":"main.tf","start":{"line":4}}}]}`
 	rawTflint  = `{"issues":[{"rule":{"name":"aws_instance_invalid_type","severity":"warning","link":""},"message":"bad type","range":{"filename":"main.tf","start":{"line":2}}}],"errors":[]}`
-	rawCheckov = `{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_AWS_18","check_name":"logging","resource":"aws_s3_bucket.b","file_path":"/main.tf","file_line_range":[1,5],"severity":null}],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":1}}`
+	rawCheckov = `{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_AWS_18","check_name":"logging","resource":"aws_s3_bucket.b","file_path":"/main.tf","file_line_range":[1,5],"severity":null}],"parsing_errors":[]},"summary":{"failed":1,"parsing_errors":0,"resource_count":1}}`
 	rawTrivy   = `{"Results":[{"Target":"main.tf","Type":"terraform","MisconfSummary":{"Successes":1,"Failures":1},"Misconfigurations":[
 	 {"AVDID":"AVD-AWS-0086","Severity":"HIGH","Status":"FAIL","Title":"t","Message":"m","CauseMetadata":{"Resource":"aws_s3_bucket.b","StartLine":4}},
 	 {"AVDID":"AVD-AWS-0087","Severity":"LOW","Status":"PASS","Title":"t","Message":"m","CauseMetadata":{"Resource":"aws_s3_bucket.b","StartLine":4}}]}]}`
 	// trivyOK and checkovOK are complete outputs without any finding
 	// (obligation (ip): a scanner that analysed nothing is invalid).
 	trivyOK    = `{"Results":[{"Target":"main.tf","Type":"terraform","MisconfSummary":{"Successes":3,"Failures":0}}]}`
-	checkovOK  = `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":2}}`
+	checkovOK  = `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"failed":0,"parsing_errors":0,"resource_count":2}}`
 	rawRempart = `[{"code":"TOFU_FMT","source":"tofu","severity":"low","resource":"","file":"","line":0,"message":"unformatted files"}]`
 )
 
