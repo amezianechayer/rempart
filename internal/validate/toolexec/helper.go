@@ -154,7 +154,7 @@ func realProbe(ctx context.Context) Isolation {
 	if err != nil {
 		return Isolation{Reason: "probe scratch directory"}
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer func() { _ = removeTree(scratch) }()
 	for _, d := range []string{"root", "home", "tmp"} {
 		if err := os.Mkdir(filepath.Join(scratch, d), 0o700); err != nil {
 			return Isolation{Reason: "probe scratch directory"}

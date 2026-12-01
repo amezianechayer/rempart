@@ -24,8 +24,8 @@ const toolexecDir = "internal/validate/toolexec"
 // SYS_EXECVEAT reach execve without any of the functions above.
 var processStarters = map[string][]string{
 	"os":                    {"StartProcess"},
-	"syscall":               {"Exec", "ForkExec", "StartProcess", "Syscall", "Syscall6", "RawSyscall", "RawSyscall6"},
-	"golang.org/x/sys/unix": {"Exec", "Syscall", "Syscall6", "RawSyscall", "RawSyscall6", "RawSyscallNoError", "SyscallNoError"},
+	"syscall":               {"Exec", "ForkExec", "StartProcess", "Syscall", "Syscall6", "RawSyscall", "RawSyscall6", "AllThreadsSyscall", "AllThreadsSyscall6"},
+	"golang.org/x/sys/unix": {"Exec", "Syscall", "Syscall6", "RawSyscall", "RawSyscall6", "RawSyscallNoError", "SyscallNoError", "AllThreadsSyscall", "AllThreadsSyscall6"},
 }
 
 // forbiddenImports load or run code outside Go's own process model
@@ -138,6 +138,9 @@ func TestExecConfined(t *testing.T) {
 			{"syscall6", "package p\n\nimport \"syscall\"\n\nvar _ = syscall.Syscall6\n", []string{"syscall.Syscall6"}},
 			{"unix_syscall", "package p\n\nimport \"golang.org/x/sys/unix\"\n\nfunc f() { unix.Syscall(unix.SYS_EXECVEAT, 0, 0, 0) }\n", []string{"golang.org/x/sys/unix.Syscall"}},
 			{"unix_raw_no_error", "package p\n\nimport \"golang.org/x/sys/unix\"\n\nvar _ = unix.RawSyscallNoError\n", []string{"golang.org/x/sys/unix.RawSyscallNoError"}},
+			// Obligation (if): the system calls made on every thread.
+			{"all_threads_syscall", "package p\n\nimport \"syscall\"\n\nvar _ = syscall.AllThreadsSyscall\n", []string{"syscall.AllThreadsSyscall"}},
+			{"unix_all_threads_syscall6", "package p\n\nimport \"golang.org/x/sys/unix\"\n\nvar _ = unix.AllThreadsSyscall6\n", []string{"golang.org/x/sys/unix.AllThreadsSyscall6"}},
 			{"plugin_open", "package p\n\nimport \"plugin\"\n\nvar _, _ = plugin.Open(\"x.so\")\n", []string{"import \"plugin\""}},
 			{"renamed_plugin", "package p\n\nimport pl \"plugin\"\n\nvar _, _ = pl.Open(\"x.so\")\n", []string{"import \"plugin\""}},
 			{"cgo", "package p\n\n// #include <unistd.h>\nimport \"C\"\n\nfunc f() { C.execv(nil, nil) }\n", []string{"import \"C\""}},

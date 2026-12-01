@@ -73,8 +73,40 @@ type Workspace struct {
 	closed bool
 }
 
+// tempDirChecked refuses a temporary directory under a path the helper
+// mounts itself (obligation (ih)): /dev/shm would inherit the rules of /dev.
+func tempDirChecked() error {
+	t := filepath.Clean(os.TempDir())
+	if resolved, err := filepath.EvalSymlinks(t); err == nil {
+		t = resolved
+	}
+	if !filepath.IsAbs(t) || isSystemPath(t) {
+		return invalid("temporary directory under a system path")
+	}
+	return nil
+}
+
+// removeTree removes p even when a run left a directory without any
+// permission in it (obligation (ii)): every directory is given back to its
+// owner first, links never followed.
+func removeTree(p string) error {
+	if err := os.RemoveAll(p); err == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && d.Type()&fs.ModeSymlink == 0 {
+			_ = os.Chmod(q, 0o700) //nolint:gosec // G302: a directory of this process, given back before its removal.
+		}
+		return nil
+	})
+	return os.RemoveAll(p)
+}
+
 // NewWorkspace creates an empty private workspace.
 func NewWorkspace() (*Workspace, error) {
+	if err := tempDirChecked(); err != nil {
+		return nil, err
+	}
 	base, err := os.MkdirTemp("", "rempart-ws-")
 	if err != nil {
 		return nil, fmt.Errorf("toolexec: workspace: %w", err)
@@ -179,7 +211,7 @@ func (w *Workspace) Close() error {
 	}
 	w.closed = true
 	_ = w.root.Close()
-	return os.RemoveAll(w.base)
+	return removeTree(w.base)
 }
 
 func (w *Workspace) open() bool {
@@ -390,11 +422,14 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if iso.Level != LevelFull {
 		return Result{}, ErrIsolationUnavailable
 	}
+	if err := tempDirChecked(); err != nil {
+		return Result{}, err
+	}
 	scratch, err := os.MkdirTemp("", "rempart-tool-")
 	if err != nil {
 		return Result{}, fmt.Errorf("toolexec: ephemeral directory: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(scratch) }()
+	defer func() { _ = removeTree(scratch) }()
 	home, tmp, root := filepath.Join(scratch, "home"), filepath.Join(scratch, "tmp"), filepath.Join(scratch, "root")
 	for _, d := range []string{home, tmp, root} {
 		if err := os.Mkdir(d, 0o700); err != nil {

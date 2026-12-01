@@ -187,7 +187,8 @@ func TestToolexecHelperFirst(t *testing.T) {
 	dir, fsys := repoRoot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "list", "-test", "-f", "{{.ImportPath}}|{{.Name}}|{{.Dir}}|{{join .Deps \" \"}}", "./...")
+	// Obligation (if): the integration tests are binaries too.
+	cmd := exec.CommandContext(ctx, "go", "list", "-test", "-tags=integration", "-f", "{{.ImportPath}}|{{.Name}}|{{.Dir}}|{{join .Deps \" \"}}", "./...")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

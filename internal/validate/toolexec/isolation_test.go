@@ -291,6 +291,18 @@ func goToolAction(action string, args []string) int {
 			return fail(e)
 		}
 		return fail(nil)
+	case "lockhome":
+		// A directory of HOME the owner cannot enter any more (obligation (ii)).
+		// HOME is the ephemeral directory the launcher built (fake tool only).
+		home := os.Getenv("HOME")
+		if err := os.MkdirAll(filepath.Join(home, "d"), 0o700); err != nil { //nolint:gosec // G703: the ephemeral HOME of this run.
+			return fail(err)
+		}
+		if err := os.WriteFile(filepath.Join(home, "d", "f"), []byte("x"), 0o600); err != nil { //nolint:gosec // G703: the ephemeral HOME of this run.
+			return fail(err)
+		}
+		fmt.Println(home)
+		return fail(os.Chmod(filepath.Join(home, "d"), 0)) //nolint:gosec // G703: the ephemeral HOME of this run.
 	case "unixlisten":
 		l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(os.TempDir(), "plugin.sock"))
 		if err == nil {
@@ -1190,5 +1202,52 @@ func TestIsolationHelperPanicIsSetupFailure(t *testing.T) {
 	res, err := Run(withTestHooks(context.Background(), testHooks{PanicAfterReady: true}), isoSpec(t, workspace(t), selfTool(t), "noop"))
 	if !errors.Is(err, ErrIsolationSetup) {
 		t.Fatalf("Run with a helper that panics = %+v, %v; want ErrIsolationSetup", res, err)
+	}
+}
+
+// TestIsolationScratchRemoved proves obligation (ii): a directory the tool
+// leaves without any permission in HOME, or in data/, does not keep the
+// ephemeral directories, or the data of the tenant, on the host.
+func TestIsolationScratchRemoved(t *testing.T) {
+	requireIsolation(t)
+	res, err := Run(context.Background(), isoSpec(t, workspace(t), selfTool(t), "lockhome"))
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("lockhome: %+v, %v", res, err)
+	}
+	home := strings.Fields(string(res.Stdout))[0]
+	if _, err := os.Lstat(filepath.Dir(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the ephemeral directory %s outlived Run: %v", filepath.Dir(home), err)
+	}
+	ws, err := NewWorkspace()
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(ws.DataDir(), "x")
+	if err := os.MkdirAll(filepath.Join(locked, "y"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Dir(ws.Dir())
+	if err := ws.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+	if _, err := os.Lstat(base); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the workspace %s outlived Close: %v", base, err)
+	}
+}
+
+// TestToolexecTempDirNotSystem proves obligation (ih): a TMPDIR under a path
+// the helper mounts itself (/dev/shm, under /dev) is refused, before any
+// directory is created there.
+func TestToolexecTempDirNotSystem(t *testing.T) {
+	ws := workspace(t)
+	t.Setenv("TMPDIR", "/dev/shm")
+	if _, err := NewWorkspace(); !errors.Is(err, ErrSpec) {
+		t.Errorf("NewWorkspace under TMPDIR=/dev/shm = %v, want ErrSpec", err)
+	}
+	if _, err := Run(context.Background(), isoSpec(t, ws, selfTool(t), "noop")); !errors.Is(err, ErrSpec) {
+		t.Errorf("Run under TMPDIR=/dev/shm = %v, want ErrSpec", err)
 	}
 }

@@ -26,7 +26,7 @@ Règle de version de D15 ; verrou en grammaire fermée lu par trois lecteurs (Go
 | Principe | `pip install --require-hashes` dans le cache ; `LoadToolchain` copie l'arbre tel quel | roues au cache, SHA-256 de chacune au verrou ; `LoadToolchain` vérifie et décompresse chaque roue dans la copie privée, fichier par fichier contre son `RECORD` | (b) une fois, par le script ; le verrou porte un dirhash de l'arbre, revérifié à chaque copie | un seul fichier épinglé |
 | Lien verrou vers octets exécutés | à l'installation seulement ; ensuite, même uid (résidu de T157) | **refait à chaque chargement**, comme pour les providers (`h1:`) | refait à chaque chargement | refait, mais les extensions natives sont extraites à l'exécution dans un répertoire inscriptible |
 | Valeurs épinglées vérifiables par l'humain hors de la session | sommes des roues | **sommes des roues, comparables à l'API JSON de PyPI** | dirhash calculé par Rempart, invérifiable hors de Rempart | somme d'un artefact construit par l'agent |
-| `pip` au chargement | non, mais à l'installation, hors isolation (scripts de post-installation absents des roues, mais `pip` lui-même dans la base de confiance) | **jamais** | jamais | jamais |
+| `pip` dans la base de confiance | oui, à l'installation, hors isolation | **non** | non au chargement | non au chargement |
 | Coût | le plus faible | extracteur Go d'environ 300 lignes, décompression de 297 Mio par chargement (à mesurer) | (b) plus un format d'empreinte | outil de construction en plus |
 
 (d) est écartée : l'extraction à l'exécution rouvre une écriture. (c) est plus rapide au chargement que (b), mais elle épingle une valeur que seul Rempart sait recalculer, ce qui vide la relecture humaine. (a) laisse l'arbre lié au verrou par une seule installation. **Recommandation : (b)**, avec (c) en repli si la mesure de la tâche 0 dépasse la borne de D9.
@@ -49,8 +49,8 @@ Règle de version de D15 ; verrou en grammaire fermée lu par trois lecteurs (Go
   - `published` de chaque roue au plus `resolved` moins `min_age_days`, sauf `exception` ; `resolved` au plus `date` ; 200 roues au plus.
 
 ### D3. Interpréteur : Python du système, non épinglé, copié et haché au chargement
-- **Recherche** : pour chaque mineure de `minors`, dans l'ordre, `/usr/bin/python3.<m>`. Le chemin est une constante (variable non exportée, remplacée dans les tests du paquet seulement). Aucune variable d'environnement ne le change (T162). Aucune mineure présente : chargement refusé, comme un outil absent.
-- **Contrôles**, sur le fichier ouvert par `O_NOFOLLOW` : fichier régulier ; propriétaire root ou uid effectif ; ni groupe ni autres en écriture ; ni setuid ni setgid. Mêmes contrôles de propriétaire et de mode, sans le fichier, pour `/`, `/usr`, `/usr/bin` et `/usr/lib/python3.<m>`.
+- **Recherche** : pour chaque mineure de `minors`, dans l'ordre, `/usr/bin/python3.<m>`. Le répertoire est une variable non exportée, remplacée dans les tests du paquet seulement. Aucune variable d'environnement ne le change (T162). Aucune mineure présente : chargement refusé, comme un outil absent.
+- **Contrôles**, sur le fichier ouvert par `O_NOFOLLOW` : fichier régulier ; propriétaire root ou uid effectif ; ni groupe ni autres en écriture ; ni setuid ni setgid. Mêmes contrôles de propriétaire et de mode pour `/`, `/usr`, `/usr/bin` et `/usr/lib/python3.<m>`. Ce prédicat admet root pour la seule source de l'interpréteur ; le cache garde `ownedPrivate`.
 - **Copie** : `priv/checkov/bin/python3`, 0500, hachée pendant la copie. Cette somme devient `Tool.SHA256` ; `sealedCopy` la revérifie à chaque `Run`. Le rapport porte la mineure et la somme (dossier de preuves, avec (ir)).
 - **Pas de somme de l'interpréteur au verrou** : la bibliothèque standard et libc viennent de `/usr` et de `/lib`, montés pour tout outil (D5 de l'ADR 0015) et non épinglés. Épingler le seul binaire donnerait une assurance fausse et casserait à chaque mise à jour de sécurité de la distribution. L'interpréteur rejoint la base de l'hôte, comme libc (T181).
 - **Mineure** : prise du nom du fichier. Un écart réel (nom 3.11, interpréteur 3.12) ne trouve pas `lib/python3.11/site-packages`, et Checkov échoue fermé (`TOOL_FAILED`).
@@ -103,17 +103,17 @@ package validate
 
 type lockWheel struct {
 	Name, Version, File, URL, SHA256, Published string
-	Minors []string // "3.11", "3.12"
+	Minors                                      []string // "3.11", "3.12"
 }
 type lockCheckov struct {
 	Version, Published, Resolved, Exception string
-	Minors []string
-	Wheels []lockWheel
+	Minors                                  []string
+	Wheels                                  []lockWheel
 }
 // lockFile gains Checkov lockCheckov `json:"checkov"`; LockVersion is 2.
 
 var pythonBin = "/usr/bin" // replaced in the package tests only
-// systemPython checks /usr/bin/python3.<minor> (D3) and copies it to dst, 0500; it returns the SHA-256 of the copy.
+// systemPython checks pythonBin/python3.<minor> (D3) and copies it to dst, 0500; it returns the SHA-256 of the copy.
 func systemPython(minor, dst string) (string, error)
 // installWheel extracts the checked private copy of a wheel into site (D5).
 func installWheel(wheel string, w lockWheel, site *os.Root, b *budget) error
@@ -137,13 +137,13 @@ func installWheel(wheel string, w lockWheel, site *os.Root, b *budget) error
 2. `go test ./internal/validate/ -run '^TestCheckovWheelRefused$' -v 2>&1 | grep -Ec -- '^    --- PASS: TestCheckovWheelRefused/(modified|not_in_record|record_hash|missing_member|symlink|absolute|dotdot|backslash|duplicate|collision|data_scripts|data_headers|data_data|pyc|pth|sitecustomize|too_large|ratio|dist_info_name|wheel_version) '` : `20`.
 3. `go test ./internal/validate/ -run '^TestCheckovInterpreterRefused$' -v 2>&1 | grep -Ec -- '^    --- PASS: TestCheckovInterpreterRefused/(writable_by_others|writable_by_group|other_owner|link|setuid|dir_writable|stdlib_writable|minor_absent) '` : `8`.
 4. `go test ./internal/archtest/ -run '^TestIaCToolsLockPinned$' -v 2>&1 | grep -c '^--- PASS: TestIaCToolsLockPinned '` : `1` (section `checkov` dans les trois lecteurs).
-5. `jq -e '.lock_version == 2 and .checkov.minors == ["3.11","3.12"] and ([.checkov.wheels[] | select(.name == "checkov" and .version == $v)] | length) >= 1' --arg v "$(jq -r .checkov.version scripts/iac-tools.lock.json)" scripts/iac-tools.lock.json` : `true`.
+5. `jq -e '.checkov.version as $v | .lock_version == 2 and .checkov.minors == ["3.11","3.12"] and ([.checkov.wheels[] | select(.name == "checkov" and .version == $v and .minors == ["3.11","3.12"])] | length) == 1' scripts/iac-tools.lock.json` : `true`.
 6. `jq -e '.checkov as $c | ($c.resolved | strptime("%Y-%m-%d") | mktime) as $r | $c.exception != "" or all($c.wheels[]; (.published | strptime("%Y-%m-%d") | mktime) <= $r - 14*86400)' scripts/iac-tools.lock.json` : `true`.
 7. `test -e scripts/checkov-requirements.lock; echo rc=$?` : `rc=1`.
 8. Avec les outils : `bash scripts/iac-tools.sh install && bash scripts/iac-tools.sh verify; echo rc=$?` : `rc=0`.
 9. `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/validate/... -run 'Test(ChainOnFixtures|CheckovSysPathClosed|CheckovInstallMatchesPip)$' -v 2>&1 | grep -Ec -- '^--- PASS: Test(ChainOnFixtures|CheckovSysPathClosed|CheckovInstallMatchesPip) '` : `3`, et la même commande terminée par `grep -Ec -- '^[[:space:]]*--- SKIP'` : `0`.
    - `TestChainOnFixtures` : Checkov réel sur une racine qui échoue (code 1, findings normalisés) et une racine propre (code 0, `resource_count` positif) ;
-   - `TestCheckovSysPathClosed` : sous isolation, `sys.path` égal à la bibliothèque standard de `/usr/lib/python3.<m>` plus le `site-packages` privé, `sys.flags.isolated` et `sys.flags.dont_write_bytecode` à 1, aucun `__pycache__` dans la copie privée après une exécution ;
+   - `TestCheckovSysPathClosed` : sous isolation, `sys.path` vaut exactement `/usr/lib/python3<m>.zip`, `/usr/lib/python3.<m>`, `/usr/lib/python3.<m>/lib-dynload` et le `site-packages` privé ; `sys.flags.isolated` et `sys.flags.dont_write_bytecode` valent 1 ; aucun `__pycache__` dans la copie privée après une exécution ;
    - `TestCheckovInstallMatchesPip` : l'arbre extrait est celui que `pip install --no-deps --no-compile` produit des mêmes roues, hors `INSTALLER`, `REQUESTED`, `direct_url.json` et `bin/`.
 10. `make -f Makefile verify-quick; echo rc=$?` : `rc=0`, sans outil IaC.
 11. Poste de l'humain (Python 3.12) : `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/validate/... -run '^TestChainOnFixtures$' -v 2>&1 | grep -c '^--- PASS: TestChainOnFixtures '` : `1`.
@@ -156,7 +156,7 @@ func installWheel(wheel string, w lockWheel, site *os.Root, b *budget) error
 4. **Codes de sortie et normalisation** : D7 avec (ip) ; `TestCheckovExitCodes`.
 5. **Script et verrou** : `install`, `lock-checkov`, `pypi-check` ; verrou généré ; vérifications 5 à 8.
 6. **Chaîne** : étage `checkov` câblé ; `TestCheckovSysPathClosed`, `TestCheckovInstallMatchesPip`, `TestChainOnFixtures` ; vérification 9.
-7. **Documents et revue** : ADR 0014 D15 et ADR 0015 D13 bis amendés, T180 et T181 proposées, `docs/SETUP.md` (`pypi-check`) ; revue `security-reviewer`, PASS exigé.
+7. **Documents et revue** : ADR 0014 D15 et ADR 0015 D5 et D13 bis amendés, T180 et T181 proposées, `docs/SETUP.md` (`pypi-check`) ; revue `security-reviewer`, PASS exigé.
 
 ## Amendements (appliqués à l'acceptation)
 - **ADR 0014, D15, « Checkov »**, remplacé par : « roues épinglées au verrou (section `checkov`, ADR 0016), décompressées et vérifiées par `LoadToolchain` dans la copie privée à chaque chargement ; interpréteur du système copié et haché ; lancé par `python3 -I -B -m checkov.main` avec `--skip-download` dans l'isolation complète ». Le fichier `scripts/checkov-requirements.lock` disparaît.
