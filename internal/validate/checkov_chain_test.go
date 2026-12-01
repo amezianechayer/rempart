@@ -3,6 +3,7 @@ package validate
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
@@ -95,5 +96,29 @@ func TestCheckovConfigNeverInTree(t *testing.T) {
 		if len(find(findings, CodeStaticFile)) == 0 {
 			t.Errorf("%s: findings %+v, want STATIC_FILE", name, findings)
 		}
+	}
+}
+
+// TestReportToolchain proves obligations (ir) and (jb): a report of the chain
+// names its toolchain (sum of the lock, minor and sum of the interpreter of
+// Checkov); a run without toolchain names none.
+func TestReportToolchain(t *testing.T) {
+	withFakes(t, &fakeRun{}, full)
+	tc := fakeToolchain(t, allTools...)
+	tc.lockSHA256, tc.pythonMinor = strings.Repeat("c", 64), "3.12"
+	r, err := Run(context.Background(), tc, bundleFS(goodBundle()), chainOptions())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	want := vdomain.ToolchainInfo{LockSHA256: strings.Repeat("c", 64), PythonMinor: "3.12", PythonSHA256: strings.Repeat("a", 64)}
+	if r.Toolchain == nil || *r.Toolchain != want {
+		t.Errorf("Toolchain = %+v, want %+v", r.Toolchain, want)
+	}
+	r, err = Run(context.Background(), nil, bundleFS(goodBundle()), chainOptions())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if r.Toolchain != nil {
+		t.Errorf("Toolchain = %+v without a toolchain, want nil", r.Toolchain)
 	}
 }

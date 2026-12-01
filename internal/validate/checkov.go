@@ -270,5 +270,6 @@ func (tc *Toolchain) loadCheckov(c lockCheckov, cacheDir string) error {
 		return fmt.Errorf("validate: seal site-packages: %w", err)
 	}
 	tc.tools["checkov"] = toolexec.Tool{Name: "checkov", Version: c.Version, Path: py, SHA256: sum}
+	tc.pythonMinor = minor
 	return nil
 }

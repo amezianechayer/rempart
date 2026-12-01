@@ -72,6 +72,7 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 	finish := func() vdomain.Report {
 		r := withStages(all, stages)
 		r.BundleSHA256 = snap.Digest()
+		r.Toolchain = tc.Info() // obligations (ir), (jb)
 		return r
 	}
 	if len(static) > 0 {

@@ -171,3 +171,18 @@ func TestCheckCommand(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckLockEmbedded proves obligation (ir): rempart check uses the lock
+// compiled into the binary; no variable names another one (T162).
+func TestCheckLockEmbedded(t *testing.T) {
+	t.Setenv("REMPART_IAC_LOCK", filepath.Join(t.TempDir(), "absent.json"))
+	t.Setenv("REMPART_IAC_CACHE", t.TempDir())
+	var stderr bytes.Buffer
+	if tc := loadCheckToolchain(&stderr); tc != nil {
+		_ = tc.Close()
+		t.Fatal("a toolchain loaded from an empty cache")
+	}
+	if strings.Contains(stderr.String(), "lock unreadable") || !strings.Contains(stderr.String(), "toolchain not loaded") {
+		t.Errorf("stderr %q: want the embedded lock read, the cache refused", stderr.String())
+	}
+}

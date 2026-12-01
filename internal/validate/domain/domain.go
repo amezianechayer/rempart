@@ -61,4 +61,14 @@ type Report struct {
 	Stages       []StageResult         `json:"stages"`
 	BundleSHA256 string                `json:"bundle_sha256,omitempty"`
 	Excepted     []loopsdomain.Finding `json:"excepted,omitempty"`
+	Toolchain    *ToolchainInfo        `json:"toolchain,omitempty"`
+}
+
+// ToolchainInfo identifies the toolchain of a report (obligations (ir) and
+// (jb)): the SHA-256 of the lock, and the minor and SHA-256 of the copied
+// interpreter that ran Checkov (ADR 0016 D3).
+type ToolchainInfo struct {
+	LockSHA256   string `json:"lock_sha256"`
+	PythonMinor  string `json:"python_minor,omitempty"`
+	PythonSHA256 string `json:"python_sha256,omitempty"`
 }

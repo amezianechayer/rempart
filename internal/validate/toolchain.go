@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 
+	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
 	"github.com/amezianechayer/rempart/internal/validate/toolexec"
 )
 
@@ -112,7 +114,29 @@ type Toolchain struct {
 	providers map[string]lockProvider
 	private   string
 	dir       toolexec.PrivateDir // the token of private (obligation (ig))
+	// lockSHA256 and pythonMinor identify the toolchain in every report
+	// (obligations (ir), (jb)).
+	lockSHA256, pythonMinor string
 }
+
+// Info identifies the toolchain for a report, nil without a toolchain.
+func (tc *Toolchain) Info() *vdomain.ToolchainInfo {
+	if tc == nil {
+		return nil
+	}
+	info := &vdomain.ToolchainInfo{LockSHA256: tc.lockSHA256, PythonMinor: tc.pythonMinor}
+	if t, ok := tc.tools["checkov"]; ok {
+		info.PythonSHA256 = t.SHA256
+	}
+	return info
+}
+
+// closedTools and closedProviders are the closed set of the lock
+// (obligation (ir)): no less, no more.
+var (
+	closedTools     = []string{"tflint", "tflint-ruleset-aws", "tflint-ruleset-azurerm", "tofu", "trivy"}
+	closedProviders = []string{"registry.opentofu.org/hashicorp/aws", "registry.opentofu.org/hashicorp/azurerm", "registry.opentofu.org/hashicorp/helm"}
+)
 
 func parseLock(lock []byte) (lockFile, error) {
 	var lf lockFile
@@ -172,6 +196,9 @@ func parseLock(lock []byte) (lockFile, error) {
 	}
 	if err := checkCheckov(lf.Checkov, lf.Hosts, lf.Date, lf.MinAgeDays); err != nil {
 		return lockFile{}, err
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(seen)), closedTools) || !slices.Equal(slices.Sorted(maps.Keys(seenP)), closedProviders) {
+		return lockFile{}, toolchainErr("tools or providers outside the closed set")
 	}
 	return lf, nil
 }
@@ -327,7 +354,8 @@ func LoadToolchain(lock []byte, cacheDir string) (*Toolchain, error) {
 		return nil, fmt.Errorf("validate: private directory: %w", err)
 	}
 	private := dir.Path()
-	tc := &Toolchain{tools: map[string]toolexec.Tool{}, providers: map[string]lockProvider{}, private: private, dir: dir}
+	sum := sha256.Sum256(lock)
+	tc := &Toolchain{tools: map[string]toolexec.Tool{}, providers: map[string]lockProvider{}, private: private, dir: dir, lockSHA256: hex.EncodeToString(sum[:])}
 	fail := func(err error) (*Toolchain, error) {
 		_ = tc.Close()
 		return nil, err

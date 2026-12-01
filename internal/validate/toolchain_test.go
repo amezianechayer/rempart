@@ -89,8 +89,14 @@ func newFixture(t *testing.T) fixture {
 		}
 	}
 	write("tools/tofu/1.13.2/tofu", tofu)
+	write("tools/tflint/0.66.0/tflint", tofu)
+	write("tools/trivy/0.76.1/trivy", tofu)
 	write("tflint-plugins/github.com/terraform-linters/tflint-ruleset-aws/0.50.0/tflint-ruleset-aws", plugin)
+	write("tflint-plugins/github.com/terraform-linters/tflint-ruleset-azurerm/0.33.0/tflint-ruleset-azurerm", plugin)
+	// Obligation (ir): the closed set of providers; one zip serves the three.
 	write("mirror/registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip", zbuf.Bytes())
+	write("mirror/registry.opentofu.org/hashicorp/azurerm/terraform-provider-azurerm_5.13.0_linux_amd64.zip", zbuf.Bytes())
+	write("mirror/registry.opentofu.org/hashicorp/helm/terraform-provider-helm_3.3.0_linux_amd64.zip", zbuf.Bytes())
 	gpg := map[string]any{"kind": "gpg", "key": strings.Repeat("A", 40), "checked": "2026-11-26", "note": ""}
 	lock := map[string]any{
 		"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
@@ -108,11 +114,38 @@ func newFixture(t *testing.T) fixture {
 				"url":    "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_amd64.zip",
 				"sha256": strings.Repeat("1", 64), "archive": "zip", "binary": "tflint-ruleset-aws", "binary_sha256": hexSum(plugin), "signature": gpg,
 			},
+			// Obligation (ir): the closed set of tools.
+			map[string]any{
+				"name": "tflint", "kind": "tool", "version": "0.66.0", "published": "2026-11-08",
+				"url":    "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip",
+				"sha256": strings.Repeat("2", 64), "archive": "zip", "binary": "tflint", "binary_sha256": hexSum(tofu), "signature": gpg,
+			},
+			map[string]any{
+				"name": "tflint-ruleset-azurerm", "kind": "tflint-plugin", "plugin_source": "github.com/terraform-linters/tflint-ruleset-azurerm",
+				"version": "0.33.0", "published": "2026-10-25",
+				"url":    "https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_amd64.zip",
+				"sha256": strings.Repeat("3", 64), "archive": "zip", "binary": "tflint-ruleset-azurerm", "binary_sha256": hexSum(plugin), "signature": gpg,
+			},
+			map[string]any{
+				"name": "trivy", "kind": "tool", "version": "0.76.1", "published": "2026-10-21",
+				"url":    "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_Linux-64bit.tar.gz",
+				"sha256": strings.Repeat("4", 64), "archive": "tar.gz", "binary": "trivy", "binary_sha256": hexSum(tofu), "signature": gpg,
+			},
 		},
 		"providers": []any{
 			map[string]any{
 				"source": "registry.opentofu.org/hashicorp/aws", "version": "6.72.0", "published": "2026-11-04",
 				"url":    "https://releases.hashicorp.com/terraform-provider-aws/6.72.0/terraform-provider-aws_6.72.0_linux_amd64.zip",
+				"sha256": hexSum(zbuf.Bytes()), "h1": fixtureH1, "signature": gpg,
+			},
+			map[string]any{
+				"source": "registry.opentofu.org/hashicorp/azurerm", "version": "5.13.0", "published": "2026-11-05",
+				"url":    "https://releases.hashicorp.com/terraform-provider-azurerm/5.13.0/terraform-provider-azurerm_5.13.0_linux_amd64.zip",
+				"sha256": hexSum(zbuf.Bytes()), "h1": fixtureH1, "signature": gpg,
+			},
+			map[string]any{
+				"source": "registry.opentofu.org/hashicorp/helm", "version": "3.3.0", "published": "2026-09-16",
+				"url":    "https://releases.hashicorp.com/terraform-provider-helm/3.3.0/terraform-provider-helm_3.3.0_linux_amd64.zip",
 				"sha256": hexSum(zbuf.Bytes()), "h1": fixtureH1, "signature": gpg,
 			},
 		},
@@ -211,11 +244,25 @@ func TestLoadToolchain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip"}; !slices.Equal(mirrored, want) {
+	if want := []string{
+		"registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip",
+		"registry.opentofu.org/hashicorp/azurerm/terraform-provider-azurerm_5.13.0_linux_amd64.zip",
+		"registry.opentofu.org/hashicorp/helm/terraform-provider-helm_3.3.0_linux_amd64.zip",
+	}; !slices.Equal(mirrored, want) {
 		t.Errorf("private mirror holds %q, want exactly %q", mirrored, want)
 	}
-	if _, ok := tc.Tool("trivy"); ok {
-		t.Error("Tool(trivy) found: not in the lock")
+	// Obligation (ir): the closed set of tools, and the lock identified by
+	// its sum in every report.
+	for _, name := range []string{"tofu", "tflint", "trivy", "checkov"} {
+		if _, ok := tc.Tool(name); !ok {
+			t.Errorf("Tool(%s) missing", name)
+		}
+	}
+	if _, ok := tc.Tool("evil"); ok {
+		t.Error("Tool(evil) found: not in the lock")
+	}
+	if info := tc.Info(); info == nil || info.LockSHA256 != hexSum(f.json(t)) || info.PythonMinor != "3.11" || info.PythonSHA256 != hexSum(f.bin["python"]) {
+		t.Errorf("Info = %+v, want the sum of the lock, the minor 3.11 and the sum of the interpreter (obligations (ir), (jb))", info)
 	}
 	// ADR 0016 D3, D5, D6: Checkov is the copy of the interpreter, its
 	// pyvenv.cfg and the site-packages of the wheels of the first minor of
@@ -382,6 +429,15 @@ func TestLoadToolchain(t *testing.T) {
 		"tool_url_subdirectory": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2/sub/tofu_1.13.2_linux_amd64.zip"),
 		"tool_unknown_name":     set("name", "evil"),
 		"lock_version_1":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 1 },
+		// Obligation (ir): the closed set of tools and providers, nothing less.
+		"tool_set_incomplete": func(_ *testing.T, f fixture) {
+			tools, _ := f.lock["tools"].([]any)
+			f.lock["tools"] = tools[:len(tools)-1] // trivy removed
+		},
+		"provider_set_incomplete": func(_ *testing.T, f fixture) {
+			providers, _ := f.lock["providers"].([]any)
+			f.lock["providers"] = providers[:2] // helm removed
+		},
 		// ADR 0016: a wheel missing or changed in the cache, a wheel its
 		// RECORD contradicts, no interpreter of a locked minor.
 		"wheel_missing": func(t *testing.T, f fixture) {
@@ -479,7 +535,7 @@ func TestProviderLockFile(t *testing.T) {
 	}
 	for name, sources := range map[string][]string{
 		"none":     nil,
-		"unknown":  {"registry.opentofu.org/hashicorp/azurerm"},
+		"unknown":  {"registry.opentofu.org/hashicorp/google"},
 		"repeated": {"registry.opentofu.org/hashicorp/aws", "registry.opentofu.org/hashicorp/aws"},
 		"injected": {"registry.opentofu.org/hashicorp/aws\" {}\nprovider \"x"},
 	} {

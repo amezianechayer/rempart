@@ -28,3 +28,7 @@
 /internal/policy/domain/jurisdiction.go @amezianechayer
 /prompts/ @amezianechayer
 /docs/02-THREAT-MODEL.md @amezianechayer
+# M3-T03, obligation (ir) : verrou de la chaîne d'outils IaC, embarqué dans le binaire, et son script.
+/scripts/iac-tools.lock.json @amezianechayer
+/scripts/iac-tools.sh @amezianechayer
+/scripts/embed.go @amezianechayer
