@@ -1,0 +1,73 @@
+package validate
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
+	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
+	"github.com/amezianechayer/rempart/internal/validate/toolexec"
+)
+
+// checkovArgs is the literal of D6 of ADR 0016.
+var checkovArgs = []string{
+	"-I", "-B", "-m", "checkov.main", "-d", ".", "-o", "json", "--quiet",
+	"--framework", "terraform", "--skip-download", "--download-external-modules", "false",
+}
+
+// TestCheckovExitCodes proves D7 of ADR 0016 with obligation (ip): exit 0
+// with a single report and no failed check, exit 1 with failed checks; any
+// disagreement between the code and the output is TOOL_OUTPUT_INVALID, any
+// other code TOOL_FAILED, both critical. Checkov runs with the arguments of
+// D6 and nothing else.
+func TestCheckovExitCodes(t *testing.T) {
+	cases := map[string]struct {
+		res        fakeResult
+		status     vdomain.StageStatus
+		code       string
+		wantFinder bool
+	}{
+		"clean":              {res: fakeResult{code: 0, stdout: checkovOK}, status: stOK},
+		"failed_checks":      {res: fakeResult{code: 1, stdout: rawCheckov}, status: stF, code: "CKV_AWS_18"},
+		"zero_with_failures": {res: fakeResult{code: 0, stdout: rawCheckov}, status: stX, code: CodeToolOutputInvalid},
+		"one_without":        {res: fakeResult{code: 1, stdout: checkovOK}, status: stX, code: CodeToolOutputInvalid},
+		"other_code":         {res: fakeResult{code: 2, stdout: checkovOK}, status: stX, code: CodeToolFailed},
+		"signal":             {res: fakeResult{code: -1}, status: stX, code: CodeToolFailed},
+		"array":              {res: fakeResult{code: 0, stdout: "[" + checkovOK + "]"}, status: stX, code: CodeToolOutputInvalid},
+		"parsing_errors": {res: fakeResult{code: 1, stdout: `{"check_type":"terraform","results":{"failed_checks":[{"check_id":"CKV_X"}],"parsing_errors":["main.tf"]},"summary":{"parsing_errors":1,"resource_count":2}}`},
+			status: stX, code: CodeToolOutputInvalid},
+		"no_resource": {res: fakeResult{code: 0, stdout: `{"check_type":"terraform","results":{"failed_checks":[],"parsing_errors":[]},"summary":{"parsing_errors":0,"resource_count":0}}`},
+			status: stX, code: CodeToolOutputInvalid},
+		"empty": {res: fakeResult{code: 0}, status: stX, code: CodeToolOutputInvalid},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			var args []string
+			f := &fakeRun{results: map[string]fakeResult{"checkov": c.res}, inspect: func(n string, s toolexec.Spec) {
+				if n == "checkov" {
+					args = slices.Clone(s.Args)
+				}
+			}}
+			withFakes(t, f, full)
+			r, err := Run(context.Background(), fakeToolchain(t, allTools...), bundleFS(goodBundle()), chainOptions())
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if !slices.Equal(args, checkovArgs) {
+				t.Errorf("checkov args %q, want %q", args, checkovArgs)
+			}
+			wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageCheckov: c.status})
+			if c.code == "" {
+				return
+			}
+			sev := loopsdomain.SeverityCritical
+			if c.status == stF {
+				sev = loopsdomain.SeverityMedium
+			}
+			if !hasCode(r, c.code, "checkov", sev) {
+				t.Errorf("findings %+v, want %s from checkov, %s", r.Findings, c.code, sev)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package validate
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -183,7 +184,8 @@ func toolFinding(code, source, message string) loopsdomain.Finding {
 type stageOutcome struct {
 	findings []loopsdomain.Finding
 	failed   bool
-	code     int // exit code of the tool, when it ran
+	code     int    // exit code of the tool, when it ran
+	stdout   []byte // output of the tool, when it ran
 }
 
 // rootRun is the run of the tools on one root.
@@ -252,7 +254,7 @@ func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso
 			return rr.run("tflint", []string{"--format=json", "--no-color", "--config=" + tc.tflintConfigPath()}, tc.tflintEnv(), false, []int{0, 2}, "tflint")
 		},
 		func() stageOutcome {
-			return rr.run("checkov", []string{"-d", ".", "-o", "json", "--quiet", "--skip-download"}, nil, false, []int{0, 1}, "checkov")
+			return rr.checkov()
 		},
 		func() stageOutcome {
 			return rr.run("trivy", []string{"config", "--format=json", "--quiet", "--skip-check-update", "--disable-telemetry", "."}, nil, false, []int{0}, "trivy")
@@ -388,7 +390,29 @@ func (rr rootRun) run(tool string, args, env []string, writeData bool, okCodes [
 			f[i].File = untrusted(rr.root + "/" + strings.TrimPrefix(f[i].File, "/"))
 		}
 	}
-	return stageOutcome{findings: f, code: res.ExitCode}
+	return stageOutcome{findings: f, code: res.ExitCode, stdout: res.Stdout}
+}
+
+// checkovLaunchArgs is the constant literal of D6 of ADR 0016: the interpreter
+// isolated (-I), no bytecode written (-B), Terraform only, nothing
+// downloaded. No configuration file, external check, API key or soft fail.
+var checkovLaunchArgs = []string{
+	"-I", "-B", "-m", "checkov.main", "-d", ".", "-o", "json", "--quiet",
+	"--framework", "terraform", "--skip-download", "--download-external-modules", "false",
+}
+
+// checkov runs Checkov (D7 of ADR 0016): exit 0 with a single report and no
+// failed check, exit 1 with failed checks; any other agreement fails closed.
+func (rr rootRun) checkov() stageOutcome {
+	out := rr.run("checkov", checkovLaunchArgs, nil, false, []int{0, 1}, "checkov")
+	if out.failed {
+		return out
+	}
+	single := bytes.HasPrefix(bytes.TrimLeft(out.stdout, " \t\r\n"), []byte("{"))
+	if !single || (len(out.findings) > 0) != (out.code == 1) {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, "checkov", "exit code of checkov against its output")}, failed: true}
+	}
+	return out
 }
 
 // validate runs tofu validate -json: its exit code agrees with its output, 1
