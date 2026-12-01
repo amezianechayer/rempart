@@ -51,10 +51,10 @@ fi
 mkdir -p -- "$cache_real"
 
 exec python3 -I - "$cmd" "$lock" "$cache_real" <<'PY'
-import base64, hashlib, json, os, posixpath, re, subprocess, sys, tarfile, tempfile, urllib.parse, zipfile
+import base64, datetime, hashlib, json, os, posixpath, re, subprocess, sys, tarfile, tempfile, urllib.parse, zipfile
 
 cmd, lock_path, cache = sys.argv[1:4]
-HOSTS = {"github.com", "releases.hashicorp.com"}
+HOSTS = {"github.com", "releases.hashicorp.com", "files.pythonhosted.org"}
 MAX_ARCHIVE = 512 << 20  # octets ; la plus grosse archive du verrou fait 176 Mo
 
 def fail(msg, code=1):
@@ -77,7 +77,17 @@ REPOS = {
     "tflint-ruleset-azurerm": "terraform-linters/tflint-ruleset-azurerm",
     "trivy": "aquasecurity/trivy",
 }
-LOCK_KEYS = {"date", "hosts", "lock_version", "min_age_days", "platform", "providers", "tools"}
+LOCK_KEYS = {"checkov", "date", "hosts", "lock_version", "min_age_days", "platform", "providers", "tools"}
+CHECKOV_KEYS = {"exception", "minors", "published", "resolved", "version", "wheels"}
+WHEEL_KEYS = {"file", "minors", "name", "published", "sha256", "url", "version"}
+MINORS = ["3.11", "3.12"]
+PEP503 = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+PYVER = re.compile(r"[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?")
+WHEEL_URL = re.compile(r"https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/([^/]+)")
+MANYLINUX = re.compile(r"manylinux_2_([0-9]{1,3})_x86_64")
+CPTAG = re.compile(r"cp3([0-9]{1,2})")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+MAX_GLIBC = 28
 TOOL_KEYS = {"archive", "binary", "binary_sha256", "kind", "name", "published", "sha256", "signature", "url", "version"}
 PROVIDER_KEYS = {"h1", "published", "sha256", "signature", "source", "url", "version"}
 
@@ -103,7 +113,7 @@ def url_ok(raw, hosts):
 def check_lock(lock):
     if not isinstance(lock, dict) or set(lock) != LOCK_KEYS:
         refuse("clés")
-    if type(lock["lock_version"]) is not int or lock["lock_version"] != 1 or lock["platform"] != "linux_amd64":
+    if type(lock["lock_version"]) is not int or lock["lock_version"] != 2 or lock["platform"] != "linux_amd64":
         refuse("version ou plateforme")
     hosts = lock["hosts"]
     if not isinstance(hosts, list) or not all(isinstance(h, str) and h in HOSTS for h in hosts):
@@ -152,6 +162,98 @@ def check_lock(lock):
             refuse("URL de provider")
         if not isinstance(p["signature"], dict):
             refuse("signature de provider")
+    check_checkov(lock["checkov"], hosts, lock["date"], lock["min_age_days"])
+
+def day(v):
+    if not isinstance(v, str) or not full(DATE, v):
+        refuse("date")
+    try:
+        return datetime.date.fromisoformat(v)
+    except ValueError:
+        refuse("date")
+
+def minor_of(m):
+    return int(m[2:]) if isinstance(m, str) and re.fullmatch(r"3\.(0|[1-9][0-9]?)", m) else -1
+
+def platform_ok(tags):
+    for t in tags.split("."):
+        if t in ("manylinux1_x86_64", "manylinux2010_x86_64", "manylinux2014_x86_64"):
+            continue
+        m = MANYLINUX.fullmatch(t)
+        if m is None or int(m.group(1)) > MAX_GLIBC:
+            return False
+    return True
+
+def tags_serve(py, abi, plat, minors):
+    if abi == "none":
+        return py in ("py3", "py2.py3") and plat == "any"
+    m = CPTAG.fullmatch(py)
+    if m is None or plat == "any" or not platform_ok(plat):
+        return False
+    n = int(m.group(1))
+    if abi == "abi3":
+        return all(minor_of(x) >= n for x in minors)
+    return abi == py and len(minors) == 1 and minor_of(minors[0]) == n
+
+def sorted_subset(xs, of):
+    return (isinstance(xs, list) and xs and all(isinstance(x, str) and x in of for x in xs)
+            and xs == sorted(set(xs)))
+
+# Section checkov (ADR 0016 D2), la même grammaire que validate.checkCheckov.
+def check_checkov(c, hosts, date, min_age):
+    if not isinstance(c, dict) or set(c) != CHECKOV_KEYS:
+        refuse("clés de checkov")
+    if "files.pythonhosted.org" not in hosts:
+        refuse("hôte de checkov")
+    if type(min_age) is not int:
+        refuse("âge minimal")
+    resolved = day(c["resolved"])
+    if resolved > day(date):
+        refuse("date de résolution de checkov")
+    exception = c["exception"]
+    if not isinstance(exception, str) or (exception and len(exception) < 20):
+        refuse("exception de checkov")
+    if not isinstance(c["version"], str) or not full(PYVER, c["version"]) or not sorted_subset(c["minors"], MINORS):
+        refuse("version ou mineures de checkov")
+    wheels = c["wheels"]
+    if not isinstance(wheels, list) or not 0 < len(wheels) <= 200:
+        refuse("nombre de roues")
+    latest = resolved - datetime.timedelta(days=min_age)
+    per_minor, files, seen = {}, set(), False
+    for w in wheels:
+        if not isinstance(w, dict) or set(w) != WHEEL_KEYS:
+            refuse("clés d'une roue")
+        name, version, f = w["name"], w["version"], w["file"]
+        if not isinstance(name, str) or not full(PEP503, name) or not isinstance(version, str) or not full(PYVER, version):
+            refuse("nom ou version de roue")
+        if not isinstance(f, str) or not f.endswith(".whl") or f in files or not full(FILE, f):
+            refuse("fichier de roue")
+        parts = f[:-4].split("-")
+        if len(parts) != 5 or parts[0] != name.replace("-", "_") or parts[1] != version:
+            refuse("fichier de roue")
+        m = WHEEL_URL.fullmatch(w["url"]) if isinstance(w["url"], str) else None
+        if m is None or m.group(1) != f:
+            refuse("URL de roue")
+        if not isinstance(w["sha256"], str) or not full(SHA256, w["sha256"]):
+            refuse("somme de roue")
+        if not exception and day(w["published"]) > latest:
+            refuse("roue publiée depuis moins de %d jours" % min_age)
+        day(w["published"])
+        if not sorted_subset(w["minors"], c["minors"]) or not tags_serve(parts[2], parts[3], parts[4], w["minors"]):
+            refuse("étiquettes de roue")
+        files.add(f)
+        for x in w["minors"]:
+            if name in per_minor.setdefault(x, set()):
+                refuse("roue répétée pour une mineure")
+            per_minor[x].add(name)
+        if name == "checkov":
+            if version != c["version"] or w["published"] != c["published"] or w["minors"] != c["minors"]:
+                refuse("roue de checkov")
+            seen = True
+    if not seen:
+        refuse("roue de checkov absente")
+    if any(per_minor.get(x) != per_minor.get(c["minors"][0]) for x in c["minors"]):
+        refuse("distributions différentes selon la mineure")
 
 def provider_zip(p):
     return "terraform-provider-%s_%s_linux_amd64.zip" % (p["source"].rsplit("/", 1)[1], p["version"])

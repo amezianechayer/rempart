@@ -77,6 +77,7 @@ type lockFile struct {
 	Hosts       []string       `json:"hosts"`
 	Tools       []lockTool     `json:"tools"`
 	Providers   []lockProvider `json:"providers"`
+	Checkov     lockCheckov    `json:"checkov"`
 }
 
 var (
@@ -89,7 +90,7 @@ var (
 	// assetRe is the file name of a release asset (obligation (hl)): one path
 	// segment, never . or .., no escape, nothing a client would normalize.
 	assetRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	lockHosts = []string{"github.com", "releases.hashicorp.com"}
+	lockHosts = []string{"github.com", "releases.hashicorp.com", pypiHost}
 	// toolRepos freezes the github.com repository of each tool: a tool of
 	// another owner under the same name, or an unknown tool, is refused.
 	toolRepos = map[string]string{
@@ -122,7 +123,7 @@ func parseLock(lock []byte) (lockFile, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return lockFile{}, toolchainErr("data after the lock")
 	}
-	if lf.LockVersion != 1 || lf.Platform != "linux_amd64" {
+	if lf.LockVersion != 2 || lf.Platform != "linux_amd64" {
 		return lockFile{}, toolchainErr("lock version or platform")
 	}
 	for _, h := range lf.Hosts {
@@ -167,6 +168,9 @@ func parseLock(lock []byte) (lockFile, error) {
 			return lockFile{}, toolchainErr("provider url")
 		}
 		seenP[p.Source] = true
+	}
+	if err := checkCheckov(lf.Checkov, lf.Hosts, lf.Date, lf.MinAgeDays); err != nil {
+		return lockFile{}, err
 	}
 	return lf, nil
 }

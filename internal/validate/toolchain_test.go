@@ -93,8 +93,9 @@ func newFixture(t *testing.T) fixture {
 	write("mirror/registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip", zbuf.Bytes())
 	gpg := map[string]any{"kind": "gpg", "key": strings.Repeat("A", 40), "checked": "2026-11-26", "note": ""}
 	lock := map[string]any{
-		"lock_version": 1, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
-		"hosts": []any{"github.com", "releases.hashicorp.com"},
+		"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+		"hosts":   []any{"github.com", "releases.hashicorp.com", "files.pythonhosted.org"},
+		"checkov": checkovSection(),
 		"tools": []any{
 			map[string]any{
 				"name": "tofu", "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
@@ -316,7 +317,7 @@ func TestLoadToolchain(t *testing.T) {
 		"tool_url_double_slash": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2//tofu_1.13.2_linux_amd64.zip"),
 		"tool_url_subdirectory": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2/sub/tofu_1.13.2_linux_amd64.zip"),
 		"tool_unknown_name":     set("name", "evil"),
-		"lock_version_2":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 2 },
+		"lock_version_1":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 1 },
 	}
 	for name, mutate := range refused {
 		t.Run(name, func(t *testing.T) {

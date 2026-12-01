@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/url"
 	"os"
@@ -74,12 +75,12 @@ func checkIaCLock(src []byte, today time.Time) []string {
 	if dec.More() {
 		problems.addf("%s: data after the lock object", iacLockPath)
 	}
-	if k := keysOf(lock); !slices.Equal(k, []string{"date", "hosts", "lock_version", "min_age_days", "platform", "providers", "tools"}) {
-		problems.addf("lock keys %q, want exactly date hosts lock_version min_age_days platform providers tools", k)
+	if k := keysOf(lock); !slices.Equal(k, []string{"checkov", "date", "hosts", "lock_version", "min_age_days", "platform", "providers", "tools"}) {
+		problems.addf("lock keys %q, want exactly checkov date hosts lock_version min_age_days platform providers tools", k)
 		return problems
 	}
-	if lock["lock_version"] != json.Number("1") || lock["platform"] != "linux_amd64" {
-		problems.addf("lock_version %v platform %v, want 1 and linux_amd64", lock["lock_version"], lock["platform"])
+	if lock["lock_version"] != json.Number("2") || lock["platform"] != "linux_amd64" {
+		problems.addf("lock_version %v platform %v, want 2 and linux_amd64", lock["lock_version"], lock["platform"])
 	}
 	date, _ := lock["date"].(string)
 	lockDay, err := time.Parse(time.DateOnly, date)
@@ -95,8 +96,8 @@ func checkIaCLock(src []byte, today time.Time) []string {
 	var hostList []string
 	for _, h := range hosts {
 		s, _ := h.(string)
-		if s != "github.com" && s != "releases.hashicorp.com" {
-			problems.addf("host %q outside the closed list github.com, releases.hashicorp.com", s)
+		if s != "github.com" && s != "releases.hashicorp.com" && s != "files.pythonhosted.org" {
+			problems.addf("host %q outside the closed list github.com, releases.hashicorp.com, files.pythonhosted.org", s)
 		}
 		hostList = append(hostList, s)
 	}
@@ -249,13 +250,210 @@ func checkIaCLock(src []byte, today time.Time) []string {
 			problems.addf("provider hashicorp/%s missing from the lock", need)
 		}
 	}
+	checkCheckovSection(&problems, lock["checkov"], lockDay, int(minAge), hostList)
 	return problems
+}
+
+var (
+	lockPEP503Re  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+	lockPyVerRe   = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?$`)
+	lockWheelURL  = regexp.MustCompile(`^https://files\.pythonhosted\.org/packages/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}/([^/]+)$`)
+	lockManyLinux = regexp.MustCompile(`^manylinux_2_([0-9]+)_x86_64$`)
+)
+
+// lockMaxGlibc is the glibc minor of the oldest host covered (ADR 0016 task 0).
+const lockMaxGlibc = 28
+
+// wheelPlatformOK reports whether every element of a dotted platform set is
+// manylinux x86_64 with a glibc of at most 2.28.
+func wheelPlatformOK(set string) bool {
+	for _, p := range strings.Split(set, ".") {
+		switch p {
+		case "manylinux1_x86_64", "manylinux2010_x86_64", "manylinux2014_x86_64":
+			continue
+		}
+		m := lockManyLinux.FindStringSubmatch(p)
+		if m == nil {
+			return false
+		}
+		var n int
+		if _, err := fmt.Sscan(m[1], &n); err != nil || n > lockMaxGlibc {
+			return false
+		}
+	}
+	return true
+}
+
+// wheelTagsOK reports whether py-abi-platform serves every minor of minors
+// (ADR 0016 D2).
+func wheelTagsOK(py, abi, platform string, minors []string) bool {
+	if (py == "py3" || py == "py2.py3") && abi == "none" {
+		return platform == "any"
+	}
+	if platform == "any" || !wheelPlatformOK(platform) || !strings.HasPrefix(py, "cp3") {
+		return false
+	}
+	switch abi {
+	case "abi3":
+		for _, m := range minors {
+			var n, want int
+			if _, err := fmt.Sscan(strings.TrimPrefix(py, "cp3"), &n); err != nil {
+				return false
+			}
+			if _, err := fmt.Sscan(strings.TrimPrefix(m, "3."), &want); err != nil || n > want {
+				return false
+			}
+		}
+		return true
+	case py:
+		return len(minors) == 1 && py == "cp3"+strings.TrimPrefix(minors[0], "3.")
+	}
+	return false
+}
+
+// checkCheckovSection applies ADR 0016 D2 to the checkov section of the lock.
+func checkCheckovSection(problems *problemList, v any, lockDay time.Time, minAge int, hosts []string) {
+	c, _ := v.(map[string]any)
+	if k := keysOf(c); !slices.Equal(k, []string{"exception", "minors", "published", "resolved", "version", "wheels"}) {
+		problems.addf("checkov keys %q, want exception minors published resolved version wheels", k)
+		return
+	}
+	if !slices.Contains(hosts, "files.pythonhosted.org") {
+		problems.addf("checkov: host files.pythonhosted.org missing from hosts")
+	}
+	version, _ := c["version"].(string)
+	exception, _ := c["exception"].(string)
+	if exception != "" && len([]rune(exception)) < 20 {
+		problems.addf("checkov: exception %q, want empty or a justification of 20 characters at least", exception)
+	}
+	date := func(what string, v any) (time.Time, bool) {
+		s, _ := v.(string)
+		d, err := time.Parse(time.DateOnly, s)
+		if err != nil || !lockDateRe.MatchString(s) {
+			problems.addf("%s: %q is not a date", what, s)
+			return time.Time{}, false
+		}
+		return d, true
+	}
+	resolved, okR := date("checkov resolved", c["resolved"])
+	if okR && resolved.After(lockDay) {
+		problems.addf("checkov: resolved %s after the lock date", c["resolved"])
+	}
+	strs := func(v any) []string {
+		xs, _ := v.([]any)
+		out := []string{}
+		for _, x := range xs {
+			s, _ := x.(string)
+			out = append(out, s)
+		}
+		return out
+	}
+	minors := strs(c["minors"])
+	if len(minors) == 0 || (!slices.Equal(minors, []string{"3.11"}) && !slices.Equal(minors, []string{"3.12"}) && !slices.Equal(minors, []string{"3.11", "3.12"})) {
+		problems.addf("checkov: minors %q, want a non-empty sorted subset of 3.11 3.12", minors)
+	}
+	wheels, _ := c["wheels"].([]any)
+	if len(wheels) == 0 || len(wheels) > 200 {
+		problems.addf("checkov: %d wheels, want 1 to 200", len(wheels))
+	}
+	perMinor := map[string]map[string]bool{}
+	files := map[string]bool{}
+	checkovSeen := false
+	for i, x := range wheels {
+		w, _ := x.(map[string]any)
+		name, _ := w["name"].(string)
+		what := fmt.Sprintf("checkov wheels[%d] %s", i, name)
+		if k := keysOf(w); !slices.Equal(k, []string{"file", "minors", "name", "published", "sha256", "url", "version"}) {
+			problems.addf("%s: keys %q", what, k)
+			continue
+		}
+		wv, _ := w["version"].(string)
+		file, _ := w["file"].(string)
+		if !lockPEP503Re.MatchString(name) || !lockPyVerRe.MatchString(wv) {
+			problems.addf("%s: name %q or version %q outside PEP 503 and the version grammar", what, name, wv)
+		}
+		if files[file] {
+			problems.addf("%s: file %q repeated", what, file)
+		}
+		files[file] = true
+		parts := strings.Split(strings.TrimSuffix(file, ".whl"), "-")
+		if !strings.HasSuffix(file, ".whl") || len(parts) != 5 || parts[0] != strings.ReplaceAll(name, "-", "_") || parts[1] != wv {
+			problems.addf("%s: file %q, want %s-%s-<py>-<abi>-<platform>.whl", what, file, strings.ReplaceAll(name, "-", "_"), wv)
+			continue
+		}
+		u, _ := w["url"].(string)
+		if m := lockWheelURL.FindStringSubmatch(u); m == nil || m[1] != file || strings.Contains(u, "%") {
+			problems.addf("%s: url %q is not a PyPI file URL of %s", what, u, file)
+		}
+		if s, _ := w["sha256"].(string); !lockHexRe.MatchString(s) {
+			problems.addf("%s: sha256 %q is not a lowercase SHA-256", what, s)
+		}
+		wm := strs(w["minors"])
+		if len(wm) == 0 {
+			problems.addf("%s: no minor served", what)
+		}
+		for _, m := range wm {
+			if !slices.Contains(minors, m) {
+				problems.addf("%s: minor %q outside the minors of the section", what, m)
+				continue
+			}
+			if perMinor[m] == nil {
+				perMinor[m] = map[string]bool{}
+			}
+			if perMinor[m][name] {
+				problems.addf("%s: a second wheel of %s for %s", what, name, m)
+			}
+			perMinor[m][name] = true
+		}
+		if !wheelTagsOK(parts[2], parts[3], parts[4], wm) {
+			problems.addf("%s: tags %s-%s-%s do not serve %q on manylinux x86_64 glibc 2.%d", what, parts[2], parts[3], parts[4], wm, lockMaxGlibc)
+		}
+		if d, ok := date(what+" published", w["published"]); ok && okR && exception == "" && d.After(resolved.AddDate(0, 0, -minAge)) {
+			problems.addf("%s: published %s, less than %d days before the resolution %s", what, w["published"], minAge, c["resolved"])
+		}
+		if name == "checkov" {
+			if wv != version || !slices.Equal(wm, minors) || w["published"] != c["published"] {
+				problems.addf("%s: version %s, minors %q, published %v; want the version, minors and date of the section", what, wv, wm, w["published"])
+			}
+			checkovSeen = true
+		}
+	}
+	if !checkovSeen {
+		problems.addf("checkov: no wheel of checkov in the section")
+	}
+	var first []string
+	for i, m := range minors {
+		set := slices.Sorted(maps.Keys(perMinor[m]))
+		if i == 0 {
+			first = set
+		} else if !slices.Equal(set, first) {
+			problems.addf("checkov: distributions of %s differ from those of %s", m, minors[0])
+		}
+	}
 }
 
 // validIaCLock is a synthetic lock in the closed form (negative controls).
 const validIaCLock = `{
-  "lock_version": 1, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
-  "hosts": ["github.com", "releases.hashicorp.com"],
+  "lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+  "hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"],
+  "checkov": {"version": "3.4.5", "published": "2026-11-12", "resolved": "2026-11-26", "minors": ["3.11", "3.12"], "exception": "",
+    "wheels": [
+      {"name": "checkov", "version": "3.4.5", "minors": ["3.11", "3.12"], "file": "checkov-3.4.5-py3-none-any.whl",
+       "url": "https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0001/checkov-3.4.5-py3-none-any.whl",
+       "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "published": "2026-11-12"},
+      {"name": "pyyaml", "version": "6.0.3", "minors": ["3.11"], "file": "pyyaml-6.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+       "url": "https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0002/pyyaml-6.0.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+       "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee1", "published": "2025-09-25"},
+      {"name": "pyyaml", "version": "6.0.3", "minors": ["3.12"], "file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl",
+       "url": "https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0003/pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl",
+       "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee2", "published": "2025-09-25"},
+      {"name": "rpds-py", "version": "0.29.0", "minors": ["3.11", "3.12"], "file": "rpds_py-0.29.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+       "url": "https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0004/rpds_py-0.29.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+       "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee3", "published": "2025-11-12"},
+      {"name": "six", "version": "1.17.0", "minors": ["3.11", "3.12"], "file": "six-1.17.0-py2.py3-none-any.whl",
+       "url": "https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0005/six-1.17.0-py2.py3-none-any.whl",
+       "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee4", "published": "2024-12-04"}
+    ]},
   "tools": [
     {"name": "tofu", "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
      "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
@@ -320,7 +518,27 @@ func TestIaCToolsLockPinned(t *testing.T) {
 		{"future_lock", `"date": "2026-11-26"`, `"date": "2027-01-01"`, "want a past date"},
 		{"http_url", `https://github.com/opentofu`, `http://github.com/opentofu`, "want https on a listed host"},
 		{"other_host", `https://github.com/aquasecurity/trivy/releases`, `https://evil.example/aquasecurity/trivy/releases`, "want https on a listed host"},
-		{"host_added", `"hosts": ["github.com", "releases.hashicorp.com"]`, `"hosts": ["github.com", "releases.hashicorp.com", "evil.example"]`, "outside the closed list"},
+		{"host_added", `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"]`, `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org", "evil.example"]`, "outside the closed list"},
+		{"lock_version_1", `"lock_version": 2`, `"lock_version": 1`, "want 2 and linux_amd64"},
+		{"checkov_missing", `"checkov": {"version"`, `"checkov-x": {"version"`, "lock keys"},
+		{"checkov_host_missing", `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"]`, `"hosts": ["github.com", "releases.hashicorp.com"]`, "files.pythonhosted.org missing"},
+		{"checkov_too_recent", `"published": "2024-12-04"`, `"published": "2026-11-20"`, "less than 14 days before the resolution"},
+		{"checkov_exception_short", `"exception": ""`, `"exception": "fix"`, "20 characters"},
+		{"checkov_resolved_future", `"resolved": "2026-11-26"`, `"resolved": "2026-11-27"`, "after the lock date"},
+		{"checkov_minor_unknown", `"minors": ["3.11", "3.12"], "exception"`, `"minors": ["3.11", "3.13"], "exception"`, "subset of 3.11 3.12"},
+		{"checkov_url_host", `https://files.pythonhosted.org/packages/09/e3/abababababababababababababababababababababababababababab0005/`, `https://pypi.evil.example/packages/09/e3/abababababababababababababababababababababababababababab0005/`, "not a PyPI file URL"},
+		{"checkov_url_other_file", `abab0005/six-1.17.0-py2.py3-none-any.whl"`, `abab0005/six-1.16.0-py2.py3-none-any.whl"`, "not a PyPI file URL"},
+		{"checkov_file_other_version", `"file": "six-1.17.0-py2.py3-none-any.whl"`, `"file": "six-1.16.0-py2.py3-none-any.whl"`, "want six-1.17.0"},
+		{"checkov_musllinux", `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl"`, `"file": "pyyaml-6.0.3-cp312-cp312-musllinux_1_2_x86_64.whl"`, "do not serve"},
+		{"checkov_glibc_new", `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_28_x86_64.whl"`, `"file": "pyyaml-6.0.3-cp312-cp312-manylinux_2_31_x86_64.whl"`, "do not serve"},
+		{"checkov_cp_other_minor", `"minors": ["3.12"], "file": "pyyaml-6.0.3-cp312-cp312`, `"minors": ["3.12"], "file": "pyyaml-6.0.3-cp311-cp311`, "do not serve"},
+		{"checkov_abi3_new", `"file": "rpds_py-0.29.0-cp310-abi3`, `"file": "rpds_py-0.29.0-cp312-abi3`, "do not serve"},
+		{"checkov_second_wheel", `"minors": ["3.12"], "file": "pyyaml`, `"minors": ["3.11", "3.12"], "file": "pyyaml`, "a second wheel of pyyaml"},
+		{"checkov_sets_differ", `{"name": "pyyaml", "version": "6.0.3", "minors": ["3.12"]`, `{"name": "pyyaml-x", "version": "6.0.3", "minors": ["3.12"]`, "differ"},
+		{"checkov_other_version", `"version": "3.4.5", "published"`, `"version": "3.4.4", "published"`, "want the version"},
+		{"checkov_absent", `{"name": "checkov", "version": "3.4.5"`, `{"name": "checkov-x", "version": "3.4.5"`, "no wheel of checkov"},
+		{"checkov_name_case", `{"name": "six"`, `{"name": "Six"`, "PEP 503"},
+		{"checkov_wheel_unknown_key", `"published": "2024-12-04"}`, `"published": "2024-12-04", "requires": ""}`, "keys"},
 		{"url_other_version", `download/v1.13.2/tofu_1.13.2`, `download/v1.13.1/tofu_1.13.2`, "does not name v1.13.2"},
 		{"upper_hash", `"sha256": "9999999999999999999999999999999999999999999999999999999999999999"`, `"sha256": "999999999999999999999999999999999999999999999999999999999999999A"`, "not a lowercase SHA-256"},
 		{"compromised_trivy", `"version": "0.76.1"`, `"version": "0.69.4"`, "compromised release"},
@@ -475,6 +693,26 @@ func iacSignature() map[string]any {
 	return map[string]any{"kind": "gpg", "key": strings.Repeat("A", 40), "identity": "", "issuer": "", "checked": "2026-11-26", "note": ""}
 }
 
+// iacWheel is the content of the one wheel of the checkov section of the
+// script fixtures, cached under wheels/<file> (ADR 0016 D1).
+var iacWheel = []byte("wheel")
+
+const iacWheelFile = "checkov-3.4.5-py3-none-any.whl"
+
+func iacHosts() []any { return []any{"github.com", "releases.hashicorp.com", "files.pythonhosted.org"} }
+
+// iacCheckov is a checkov section of one pure wheel (ADR 0016 D2).
+func iacCheckov() map[string]any {
+	return map[string]any{
+		"version": "3.4.5", "published": "2026-11-12", "resolved": "2026-11-26", "minors": []any{"3.11", "3.12"}, "exception": "",
+		"wheels": []any{map[string]any{
+			"name": "checkov", "version": "3.4.5", "minors": []any{"3.11", "3.12"}, "file": iacWheelFile,
+			"url":    "https://files.pythonhosted.org/packages/09/e3/" + strings.Repeat("ab", 30) + "/" + iacWheelFile,
+			"sha256": iacSum(iacWheel), "published": "2026-11-12",
+		}},
+	}
+}
+
 // TestIaCToolsScriptRefusesTraversal proves T158: scripts/iac-tools.sh applies
 // the closed grammar of the lock before any write, so that no field of the
 // lock (name, version, plugin_source, binary, sha256, provider source) leads
@@ -526,8 +764,8 @@ func TestIaCToolsScriptRefusesTraversal(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			lock := map[string]any{
-				"lock_version": 1, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
-				"hosts": []any{"github.com", "releases.hashicorp.com"}, "tools": []any{}, "providers": []any{},
+				"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+				"hosts": iacHosts(), "tools": []any{}, "providers": []any{}, "checkov": iacCheckov(),
 			}
 			var entry map[string]any
 			var archive []byte
@@ -583,8 +821,8 @@ func TestIaCToolsScriptPlantedLink(t *testing.T) {
 		"sha256": iacSum(archive), "archive": "zip", "binary": "tofu", "binary_sha256": iacSum([]byte("binary")), "signature": iacSignature(),
 	}
 	lock := map[string]any{
-		"lock_version": 1, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
-		"hosts": []any{"github.com", "releases.hashicorp.com"}, "tools": []any{tool}, "providers": []any{},
+		"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+		"hosts": iacHosts(), "tools": []any{tool}, "providers": []any{}, "checkov": iacCheckov(),
 	}
 	outside := t.TempDir()
 	res, _, _ := iacScriptRun(t, lock, func(cache string) {
@@ -613,8 +851,8 @@ func TestIaCToolsScriptVerifyMirror(t *testing.T) {
 	const zipRel = "mirror/registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip"
 	lockWith := func(h1 string) map[string]any {
 		return map[string]any{
-			"lock_version": 1, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
-			"hosts": []any{"github.com", "releases.hashicorp.com"}, "tools": []any{},
+			"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+			"hosts": iacHosts(), "tools": []any{}, "checkov": iacCheckov(),
 			"providers": []any{map[string]any{
 				"source": "registry.opentofu.org/hashicorp/aws", "version": "6.72.0", "published": "2026-11-04",
 				"url":    "https://releases.hashicorp.com/terraform-provider-aws/6.72.0/terraform-provider-aws_6.72.0_linux_amd64.zip",
@@ -637,6 +875,7 @@ func TestIaCToolsScriptVerifyMirror(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			res, _, _ := iacScriptRun(t, lockWith(c.h1), func(cache string) {
 				iacSeed(t, cache, zipRel, archive)
+				iacSeed(t, cache, "wheels/"+iacWheelFile, iacWheel)
 				if c.plant != "" {
 					iacSeed(t, cache, c.plant, []byte("#!/bin/sh\necho planted\n"))
 				}
