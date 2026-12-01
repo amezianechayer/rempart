@@ -1172,7 +1172,23 @@ func TestIsolationKeysBySerial(t *testing.T) {
 			if res.ExitCode != 1 || bytes.Contains(res.Stdout, []byte(payload)) {
 				t.Errorf("keylink under isolation: exit %d, %q; want 1 (no key system call for the tool)", res.ExitCode, bytes.TrimSpace(res.Stdout))
 			}
+			// Obligation (io): refused by the seccomp filter, not for another reason.
+			if !bytes.Contains(res.Stdout, []byte("operation not permitted")) {
+				t.Errorf("keylink under isolation: %q, want operation not permitted (EPERM of the filter)", bytes.TrimSpace(res.Stdout))
+			}
 			attackIn(t, m.ctx, tool, workspace(t), "addkey")
 		})
+	}
+}
+
+// TestIsolationHelperPanicIsSetupFailure proves obligation (hz): a helper that
+// dies after its ready byte and before the exec of the tool (a panic, test
+// hook) is a failed setup, never an exit code of the tool (a code 2 would read
+// as findings for tflint).
+func TestIsolationHelperPanicIsSetupFailure(t *testing.T) {
+	requireIsolation(t)
+	res, err := Run(withTestHooks(context.Background(), testHooks{PanicAfterReady: true}), isoSpec(t, workspace(t), selfTool(t), "noop"))
+	if !errors.Is(err, ErrIsolationSetup) {
+		t.Fatalf("Run with a helper that panics = %+v, %v; want ErrIsolationSetup", res, err)
 	}
 }

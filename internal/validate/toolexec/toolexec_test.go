@@ -296,6 +296,26 @@ func TestToolexecWorkspace(t *testing.T) {
 	if err := ws.WriteFile("main.tf", []byte("again")); !errors.Is(err, ErrSpec) {
 		t.Errorf("WriteFile over an existing file = %v, want ErrSpec (each file of the tree is written once)", err)
 	}
+	// Obligation (hq): the tree takes the closed list of files of ADR 0014 D7
+	// only; never a state, a variable file, an override or a configuration.
+	for _, rel := range []string{
+		"terraform.tfstate", "terraform.tfstate.backup", "prod.tfvars", "x.auto.tfvars", "x.tfvars.json",
+		".terraformrc", "terraform.rc", "x_override.tf", "override.tf", "main.tf.json", "main.tofu",
+		".terraform/providers/x", ".tflint.hcl", ".checkov.yaml", ".trivyignore", "trivy.yaml", "run.sh", "README",
+		"modules/.hidden/main.tf", "Main.tf",
+	} {
+		if err := ws.WriteFile(rel, []byte("x")); !errors.Is(err, ErrSpec) {
+			t.Errorf("WriteFile(%q) = %v, want ErrSpec (outside the closed list)", rel, err)
+		}
+	}
+	for _, rel := range []string{
+		".terraform.lock.hcl", "README.md", "SECURITY.md", "tests/main.tftest.hcl", "charts/argo-cd-7.7.0.tgz",
+		"rempart-bundle.json", "examples/basic/main.tf",
+	} {
+		if err := ws.WriteFile(rel, []byte("x")); err != nil {
+			t.Errorf("WriteFile(%q) = %v, want admitted", rel, err)
+		}
+	}
 
 	tool := fakeTool(t, "exit 0")
 	if _, err := Run(context.Background(), Spec{Tool: tool, Timeout: time.Second, MaxStdout: 1, MaxStderr: 1}); !errors.Is(err, ErrSpec) {

@@ -816,6 +816,30 @@ Tête vérifiée : `b964f73` (branche `main-6cpq6q`, PR #5). Tag proposé : `m0-
     - H-CI-3 : appliquer la proposition 0014 ;
     - H-isolation-probe : commandes de `docs/SETUP.md` sur le poste WSL2, avant le premier `rempart check` avec outils.
 
+- 2026-12-01 : **M3-T03a `validate-chain`** (plan court `docs/plans/M3-T03a-validate-chain.md` ; mode allégé ; trois cycles tests puis impl).
+  - **Découpage de M3-T03** (garde de taille de la fiche, appliquée d'emblée) : T03a (garde, normalisation, chaîne, `rempart check`, parité), T03c (Checkov : verrou, venv, montage dans l'isolation, obligation (hs), `TestChainOnFixtures`), T03b (`internal/plan`, `IaCInput`, pack `iac`). Critères de la fiche inchangés, répartis entre les trois.
+  - **Livré** :
+    - `internal/validate/domain` : étages, statuts, `StageResult`, `Report` (JSON) ;
+    - `Static` (garde de D7, `hcl/v2` v2.25.0 et `go-cty` v1.19.0 ajoutés, mesurés par D20) : manifeste `rempart-bundle.json` exigé en bundle, fichiers, blocs, attributs de provider, sources de données, ressources et fonctions en listes fermées, toutes les violations rendues ; annotations de scanner cherchées dans tout le texte des fichiers HCL (plus strict que D7 : Checkov lit les siennes sur les lignes brutes, chaînes comprises) ; fichiers de configuration de scanner refusés ;
+    - `Normalize` : liste fermée des sorties brutes, tables de sévérités fermées, échec fermé (`TOOL_OUTPUT_INVALID`), champs texte échappés et bornés, 100 findings au plus ;
+    - `Run` (chaîne de D6) : garde, sonde d'isolation (`TOOL_ISOLATION_UNAVAILABLE`), racine par racine dans un `Workspace` propre, `fmt`, `init` sur le miroir avec le verrou rendu par `ProviderLockFile` (obligation (hm)), `validate`, puis tflint, Checkov et Trivy en parallèle ; arrêt au premier étage bloquant ; étages `plan`, `policy`, `equivalence`, `cost` à `not_evaluated` jusqu'à T03b ; configuration tflint rendue dans la copie privée ;
+    - `rempart check [--module] [--static] [--json] <dossier>` ; `main` et `TestMain` de `cmd/rempart` commencent par `toolexec.MaybeHelper()` ;
+    - règle `hcl-confined` (D20) ;
+    - obligations soldées : (hm) ; (hq) pour le reste (`WriteFile` limité à la liste fermée de D7) ; (hz) (octet de fin avant l'exec) ; (in) (pointeur du filtre seccomp passé directement) ; (io).
+  - **Modification de skill signalée** (`secure-iac-generation`, revue humaine) : amendement 4 de l'ADR 0014 appliqué à `SKILL.md` ; `validate.sh` réécrit (appelle `rempart check --json`, ne lance plus aucun outil, écart E5 de l'ADR 0015) ; `normalize_findings.py` réécrit comme référence exacte de `Normalize`. Amendement 6 appliqué à `docs/04-INTERFACE.md`.
+  - **Tests modifiés** : sonde helm de M3-T02, chart présenté en archive `charts/probe-0.1.0.tgz` (seule forme admise par D7) ; `TestDefaultRules` (règle ajoutée).
+  - **Retours en phase tests** (déclarés) : liste des genres de règles de `TestDefaultRules` ; faux positif G101 sur un nom de variable ; sonde helm.
+  - **Constat de conception** : les jeux de parité ont révélé deux écarts entre décodeurs JSON, corrigés côté Go : `rempart.json` décodé par clés exactes (Go apparie les champs sans la casse) ; seule une fin d'espaces JSON admise après la valeur (`Decoder.More` laissait passer un « ] »).
+  - **Preuves** (dans la session) :
+    - `TestStaticGateForbiddenAnnotations`, `TestStaticGateRefusesCodeExecution`, `TestStaticGateModuleSources`, `TestNormalizeFailsClosed`, `TestChainShortCircuit`, `TestChainUntrustedMessage`, `TestCheckCommand` réussis (7 des 11 tests du critère 1) ;
+    - `TestNormalizeParityWithScript` réussi sur 22 jeux bruts, par `python3 -I` (critère 2, partie parité) ;
+    - critères 3 et 4 : `true` et `true` ;
+    - critère 6 : seul `internal/policy/adapters/opa` importe OPA ou `policies` ;
+    - passage réel de `rempart check` sur un bundle AWS : `fmt`, `init`, `validate`, `tflint`, `trivy` sous isolation complète ; `checkov` en `TOOL_MISSING` (T03c) ;
+    - `REMPART_REQUIRE_SANDBOX=1` : 19 `TestIsolation*` (dont `TestIsolationHelperPanicIsSetupFailure`) et tests d'intégration verts ; `golangci-lint` 0 constat, `integration` compris ; `make -f Makefile verify-quick` rc=0.
+  - **Reste dû avant la clôture de M3-T03** : (if), (ig), (ih), (ii), (ik), (il) ; Checkov et `TestChainOnFixtures` (T03c) ; T03b.
+  - Revue sécurité : en cours.
+
 ## En cours
 **M1 démarré.** Décisions de l'humain (2026-09-30) : Q2 à Q5 selon les recommandations de `docs/plans/M1-overview.md` ; Q1 : faux LLM scripté en CI, **plus vrais LLM multi-fournisseurs** (Claude, OpenAI, DeepSeek, Qwen, open-weight auto-hébergés) en exécution manuelle, avec refonte du rédacteur avant tout appel réel, adaptateur compatible OpenAI et politique des fournisseurs par ADR (recommandation de l'agent, à confirmer par l'humain avant ces tâches : evals synthétiques vers tout fournisseur, données client seulement vers un fournisseur traitant dans l'UE ou auto-hébergé). Plan amendé en conséquence. **Attente humaine** : accepter l'ADR 0004 (avant M1-T01) et l'ADR 0005, poser le tag `m1-start`, fournir au moins une clé API avant les tâches LLM réel. Aucune tâche en cours. ADR 0004, 0005 et 0006 acceptés par l'humain (`885a556`), tag `m1-start` posé. Prochaine tâche : M1-T02 `codec-replay`, précédée de l'obligation (ct). **Skill `intent-to-spec` modifié en M1-T03** (note D2 : `tenant_id` du scénario de référence invalide, `internal/intent/testdata/reference-ir.json` fait foi), à relire par l'humain. **Mode accéléré** (humain, 2026-09-30, « ça prend bcp de temps ») : seuls les constats critiques ou hauts de la revue sécurité relancent un cycle ; les constats moyens et bas deviennent des obligations datées pour M1 ; une seule campagne de mutations par tâche ; garde-fous inchangés (TDD, revue, acceptation, baseline humaine). **Périmètre réduit de M0-T23** (humain, 2026-09-30, « fais seulement le nécessaire ») : les 7 tests de la fiche seulement (plus les adaptations indispensables de `internal/archtest`), une mutation par test ; l'étape A du plan (obligations (s) à (w) et (y) de M0-T22 sur `internal/evals`) est reportée à M1. **Skill `loop-engineering/references/temporal-loop-skeleton.md` modifié en M0-T19d et M0-T20, à relire.** Rappel des décisions de M0-T19c (section 11 de son plan) retenues sur délégation de l'humain : (1) vérificateur factice réservé aux tests, même en `-dev` : T20 enregistre dans `make demo` un vérificateur qui refuse tout (issue `timed_out`) ; (2) en T19d, `Author` et le délai d'approbation viennent de l'entrée, `Author` restant une identité déclarée jusqu'à M4 ; (3) T19d : `func Spec() loops.LoopSpec` renvoyant un littéral constant, littéral `loops.ApprovalRequest` écrit dans l'appel ; (4) faux positifs acceptés (`internal/archtest` exempté de la règle des chaînes, import `.` interdit partout). Décisions de M0-T19b : Décisions de la section 10 du plan retenues sur délégation de l'humain (« continue sans t'arrêter, fais ce qu'il faut »), toutes dans le sens le plus strict, réversibles : (1) signal d'approbation admis seulement sous forme canonique, octets du hash et de la signature `[A-Za-z0-9+/=._:-@]` (plus strict que D2 de M0-T15, à confirmer avant M4 : une signature JSON ou PEM serait refusée) ; (2) charge trop grosse : `InvalidLoopSpec` avant toute activité ; (3) échec du proposeur sans `ProposeFailure` non repris (l'adaptateur LLM de T20 doit toujours le renvoyer après un appel facturé) ; (4) obligation (m) couverte par un critère statique en M0, test de rejeu d'historique en M1 ; (5) exemption du décodeur JSON retirée de `workflowcheck.config.yaml` en T19c ; (6) noms de spécification bornés (64 octets, jeu fermé). Amendement A3 retenu sur délégation de l'humain : M0-T19 découpée en T19a à T19d, M0 passe à 22 tâches (`docs/plans/M0-overview.md`, section 0 bis). A1 prime sur la fiche : pas de `ContinueAsNew` en M0. Décisions humaines ouvertes (section 13 du plan) : (1) relire A3 ; (3) liste d'admission ASCII et français pour les prompts ; (4) avant T20, câblage du vérificateur factice (étiquette de build avec ADR, binaire de développement distinct, ou vérificateur qui refuse tout) ; (5) avant T20, `-llm=anthropic` refusé en M0 sauf décision contraire ; (6) forme canonique du signal d'approbation en T19b, à confirmer avant M4.
 
@@ -2005,3 +2029,35 @@ Préalables humains (étape H0 du plan) :
 - 2026-11-27 12:33 [harnais] PHASE FREE (discipline TDD suspendue) : tâche M3-T02b tool-isolation terminée, revue sécurité PASS à la troisième passe, sous réserve de l'amendement 1
 
 - 2026-11-27 12:33 [harnais] phase : impl -> free
+
+- 2026-12-01 14:04 [harnais] phase : free -> tests
+
+- 2026-12-01 14:08 [harnais] phase : tests -> impl
+
+- 2026-12-01 14:11 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03a cycle 1 : TestDefaultRules, liste des genres de règles sans hcl-confined (erreur de test)
+
+- 2026-12-01 14:11 [harnais] phase : impl -> tests
+
+- 2026-12-01 14:12 [harnais] phase : tests -> impl
+
+- 2026-12-01 14:15 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03a cycle 2 : chaîne, rempart check, obligations hm, hq, hz, io
+
+- 2026-12-01 14:15 [harnais] phase : impl -> tests
+
+- 2026-12-01 14:17 [harnais] phase : tests -> impl
+
+- 2026-12-01 14:21 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03a cycle 2 : faux positif G101 de gosec sur un nom de variable du test de la chaîne
+
+- 2026-12-01 14:21 [harnais] phase : impl -> tests
+
+- 2026-12-01 14:21 [harnais] passage en impl avec tests verts (caractérisation) : retour en tests pour un faux positif de lint du test de la chaîne, tests du cycle vus rouges avant le code
+
+- 2026-12-01 14:21 [harnais] phase : tests -> impl
+
+- 2026-12-01 14:24 [harnais] RETOUR EN PHASE TESTS depuis impl : M3-T03a obligation hq : la sonde helm de M3-T02 présente son chart en archive charts/*.tgz, seule forme admise par D7
+
+- 2026-12-01 14:24 [harnais] phase : impl -> tests
+
+- 2026-12-01 14:28 [harnais] passage en impl avec tests verts (caractérisation) : TestNormalizeParityWithScript porte l'étiquette integration, que le harnais ne lance pas ; vu rouge sur 22 jeux
+
+- 2026-12-01 14:28 [harnais] phase : tests -> impl

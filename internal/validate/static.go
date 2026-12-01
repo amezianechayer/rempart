@@ -1,0 +1,564 @@
+package validate
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
+
+	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
+)
+
+// Mode is the form of the tree the gate and the chain judge (ADR 0014 D6):
+// a Rempart bundle (manifest required) or an internal module.
+type Mode string
+
+// The two forms of M3; third-party IaC belongs to the import (M6).
+const (
+	ModeBundle Mode = "bundle"
+	ModeModule Mode = "module"
+)
+
+// ManifestName is the manifest of a bundle, at its top (D5): the SHA-256 of
+// every other file.
+const ManifestName = "rempart-bundle.json"
+
+// Codes of the static gate (D7); every finding of the gate is critical.
+const (
+	CodeForbiddenException = "FORBIDDEN_EXCEPTION"
+	CodeStaticFile         = "STATIC_FILE"
+	CodeStaticParse        = "STATIC_PARSE"
+	CodeStaticBlock        = "STATIC_BLOCK"
+	CodeStaticAttribute    = "STATIC_ATTRIBUTE"
+	CodeStaticDataSource   = "STATIC_DATA_SOURCE"
+	CodeStaticResource     = "STATIC_RESOURCE"
+	CodeStaticFunction     = "STATIC_FUNCTION"
+	CodeStaticModuleSource = "STATIC_MODULE_SOURCE"
+	CodeModuleTampered     = "MODULE_TAMPERED"
+)
+
+const (
+	maxFileBytes = 1 << 20
+	maxFiles     = 4096
+)
+
+// The closed lists of D7: literals of this package, under CODEOWNERS; any
+// addition goes through review.
+var (
+	// bundleRoots are the roots of a bundle, in their order of apply (D5).
+	bundleRoots = []string{"infra", "cluster"}
+
+	// scannerConfigs are the configuration files of the scanners: each is an
+	// exception mechanism.
+	scannerConfigs = []string{".tflint.hcl", ".checkov.yaml", ".checkov.yml", ".trivyignore", ".trivyignore.yaml", "trivy.yaml", "trivy.yml"}
+
+	// annotations are the exception annotations of the scanners, searched in
+	// the whole text of each HCL file whatever the case: Checkov reads its
+	// annotations on raw lines, strings included.
+	annotations = []string{"checkov:skip", "bridgecrew:skip", "trivy:ignore", "tflint-ignore", "tfsec:ignore", "#nosec"}
+
+	// topBlocks are the blocks admitted at the top of a file.
+	topBlocks = []string{"terraform", "provider", "variable", "locals", "output", "module", "resource", "data"}
+
+	// providerSources are the providers of the lock (scripts/iac-tools.lock.json).
+	providerSources = []string{"hashicorp/aws", "hashicorp/azurerm", "hashicorp/helm"}
+
+	// providerBodies are the attributes and nested blocks admitted in each
+	// provider block; credentials, endpoints and roles never are.
+	providerBodies = map[string]struct{ attrs, blocks []string }{
+		"aws": {
+			attrs:  []string{"alias", "region", "skip_credentials_validation", "skip_requesting_account_id", "skip_metadata_api_check", "skip_region_validation", "allowed_account_ids"},
+			blocks: []string{"default_tags"},
+		},
+		"azurerm": {
+			attrs:  []string{"alias", "subscription_id", "tenant_id", "resource_provider_registrations", "storage_use_azuread"},
+			blocks: []string{"features"},
+		},
+		"helm": {attrs: []string{"alias"}, blocks: []string{"kubernetes"}},
+	}
+
+	// providerNested are the attributes admitted in a nested block of a
+	// provider; a nil list admits the whole body (azurerm features).
+	providerNested = map[string][]string{
+		"default_tags": {"tags"},
+		"kubernetes":   {"host", "cluster_ca_certificate"},
+		"features":     nil,
+	}
+
+	// dataSources are the data sources computed locally, without any API call.
+	dataSources = []string{"aws_iam_policy_document"}
+
+	// refusedResources write to the host that runs the plan.
+	refusedResources = []string{"local_file", "local_sensitive_file"}
+
+	// functions are the pure and deterministic functions admitted.
+	functions = []string{
+		"abs", "ceil", "floor", "log", "max", "min", "parseint", "pow", "signum",
+		"chomp", "endswith", "format", "formatlist", "indent", "join", "lower", "regex", "regexall", "replace",
+		"split", "startswith", "strcontains", "strrev", "substr", "title", "trim", "trimprefix", "trimsuffix", "trimspace", "upper",
+		"alltrue", "anytrue", "chunklist", "coalesce", "coalescelist", "compact", "concat", "contains", "distinct",
+		"element", "flatten", "index", "keys", "length", "lookup", "matchkeys", "merge", "one", "range", "reverse",
+		"setintersection", "setproduct", "setsubtract", "setunion", "slice", "sort", "sum", "transpose", "values", "zipmap",
+		"base64decode", "base64encode", "csvdecode", "jsondecode", "jsonencode", "textdecodebase64", "textencodebase64",
+		"urlencode", "yamldecode", "yamlencode",
+		"cidrhost", "cidrnetmask", "cidrsubnet", "cidrsubnets",
+		"base64sha256", "base64sha512", "md5", "sha1", "sha256", "sha512",
+		"can", "try", "sensitive", "nonsensitive", "issensitive", "tobool", "tolist", "tomap", "tonumber", "toset", "tostring",
+	}
+
+	tfName        = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*\.tf$`)
+	testName      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*\.tftest\.hcl$`)
+	chartName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*\.tgz$`)
+	moduleName    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	moduleSource  = regexp.MustCompile(`^\./modules/([a-z0-9][a-z0-9_-]*)$`)
+	exactVersion  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// kind is the role of an admitted file.
+type kind int
+
+const (
+	kindRefused kind = iota
+	kindManifest
+	kindDoc
+	kindLock
+	kindChart
+	kindRootTF    // a root of a bundle, or the example of a module
+	kindModuleTF  // the code of a module, vendored or judged
+	kindModuleTst // the tests of a module
+)
+
+// entry is one file of the tree.
+type entry struct {
+	path string
+	data []byte
+	kind kind
+}
+
+// gate accumulates the findings of one run of the gate.
+type gate struct {
+	mode     Mode
+	findings []loopsdomain.Finding
+	modules  map[string]bool // root/modules/name present in the bundle
+}
+
+func (g *gate) add(code, file string, line int, resource, message string) {
+	g.findings = append(g.findings, finding(code, "rempart", loopsdomain.SeverityCritical, resource, file, line, message))
+}
+
+// Static is the static gate of D7 on the tree fsys in mode m: files, blocks,
+// provider attributes, data sources and functions in closed lists, exception
+// annotations and scanner configuration files refused, the manifest of a
+// bundle checked. It returns every violation, sorted, all critical; nil when
+// the tree is admitted. No tool may run on a tree it refuses.
+func Static(fsys fs.FS, m Mode) []loopsdomain.Finding {
+	g := &gate{mode: m, modules: map[string]bool{}}
+	if m != ModeBundle && m != ModeModule {
+		g.add(CodeStaticFile, ".", 0, "", "unknown mode of the tree")
+		return g.findings
+	}
+	entries := g.walk(fsys)
+	if m == ModeBundle {
+		g.checkManifest(entries)
+	}
+	for _, e := range entries {
+		switch e.kind {
+		case kindRootTF, kindModuleTF, kindModuleTst:
+			g.checkHCL(e)
+		}
+	}
+	if len(g.findings) == 0 {
+		return nil
+	}
+	return loopsdomain.Sort(g.findings)
+}
+
+// walk lists the tree, refuses what is not an admitted regular file and reads
+// the rest.
+func (g *gate) walk(fsys fs.FS) []entry {
+	var out []entry
+	files := 0
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			g.add(CodeStaticFile, p, 0, "", "unreadable entry")
+			return nil //nolint:nilerr // the error is a finding of the gate, which returns every violation
+		case p == ".":
+			return nil
+		case d.Type()&fs.ModeSymlink != 0:
+			g.add(CodeStaticFile, p, 0, "", "symbolic link")
+			return nil
+		case d.IsDir():
+			if d.Name() == ".terraform" {
+				g.add(CodeStaticFile, p, 0, "", "directory .terraform")
+				return fs.SkipDir
+			}
+			return nil
+		case !d.Type().IsRegular():
+			g.add(CodeStaticFile, p, 0, "", "not a regular file")
+			return nil
+		}
+		if files++; files > maxFiles {
+			g.add(CodeStaticFile, p, 0, "", "too many files")
+			return fs.SkipAll
+		}
+		if slices.Contains(scannerConfigs, d.Name()) {
+			g.add(CodeForbiddenException, p, 0, "", "scanner configuration file")
+			return nil
+		}
+		k := g.classify(p)
+		if k == kindRefused {
+			g.add(CodeStaticFile, p, 0, "", "file outside the closed list")
+			return nil
+		}
+		data, err := fs.ReadFile(fsys, p)
+		switch {
+		case err != nil:
+			g.add(CodeStaticFile, p, 0, "", "unreadable file")
+			return nil //nolint:nilerr // the error is a finding of the gate, which returns every violation
+		case len(data) > maxFileBytes:
+			g.add(CodeStaticFile, p, 0, "", "file over its bound")
+			return nil
+		case k != kindChart && !utf8.Valid(data):
+			g.add(CodeStaticFile, p, 0, "", "file not in UTF-8")
+			return nil
+		}
+		out = append(out, entry{path: p, data: data, kind: k})
+		return nil
+	})
+	if err != nil {
+		g.add(CodeStaticFile, ".", 0, "", "unreadable tree")
+	}
+	return out
+}
+
+// classify returns the role of the file at p, kindRefused outside the closed
+// list of the mode.
+func (g *gate) classify(p string) kind {
+	parts := strings.Split(p, "/")
+	base := parts[len(parts)-1]
+	if base == "override.tf" || strings.HasSuffix(base, "_override.tf") {
+		return kindRefused // an override file silently replaces the blocks of the root
+	}
+	doc := base == "README.md" || base == "SECURITY.md"
+	if g.mode == ModeModule {
+		switch {
+		case len(parts) == 1 && tfName.MatchString(base):
+			return kindModuleTF
+		case len(parts) == 1 && (doc || base == ".terraform.lock.hcl"):
+			return map[bool]kind{true: kindDoc, false: kindLock}[doc]
+		case len(parts) == 2 && parts[0] == "tests" && testName.MatchString(base):
+			return kindModuleTst
+		case len(parts) == 3 && parts[0] == "examples" && parts[1] == "basic" && tfName.MatchString(base):
+			return kindRootTF
+		case len(parts) == 3 && parts[0] == "examples" && parts[1] == "basic" && base == ".terraform.lock.hcl":
+			return kindLock
+		}
+		return kindRefused
+	}
+	switch {
+	case p == ManifestName:
+		return kindManifest
+	case len(parts) == 1 && base == "README.md":
+		return kindDoc
+	case !slices.Contains(bundleRoots, parts[0]):
+		return kindRefused
+	case len(parts) == 2 && tfName.MatchString(base):
+		return kindRootTF
+	case len(parts) == 2 && base == ".terraform.lock.hcl":
+		return kindLock
+	case len(parts) == 2 && doc:
+		return kindDoc
+	case len(parts) == 3 && parts[1] == "charts" && chartName.MatchString(base):
+		return kindChart
+	case len(parts) == 4 && parts[1] == "modules" && moduleName.MatchString(parts[2]) && (tfName.MatchString(base) || doc):
+		g.modules[parts[0]+"/modules/"+parts[2]] = true
+		if doc {
+			return kindDoc
+		}
+		return kindModuleTF
+	}
+	return kindRefused
+}
+
+// bundleManifest is the manifest of D5.
+type bundleManifest struct {
+	SchemaVersion string            `json:"schema_version"`
+	Files         map[string]string `json:"files"`
+}
+
+// checkManifest refuses a bundle without a valid manifest, every file it does
+// not list and every listed file absent or different; a vendored module that
+// differs is MODULE_TAMPERED.
+func (g *gate) checkManifest(entries []entry) {
+	var raw []byte
+	for _, e := range entries {
+		if e.kind == kindManifest {
+			raw = e.data
+		}
+	}
+	var m bundleManifest
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if raw == nil || dec.Decode(&m) != nil || dec.More() || m.SchemaVersion != "1" || m.Files == nil {
+		g.add(CodeStaticFile, ManifestName, 0, "", "manifest absent or invalid")
+		return
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.kind == kindManifest {
+			continue
+		}
+		seen[e.path] = true
+		want, listed := m.Files[e.path]
+		sum := sha256.Sum256(e.data)
+		switch {
+		case !listed:
+			g.add(CodeStaticFile, e.path, 0, "", "file not in the manifest")
+		case want != hex.EncodeToString(sum[:]):
+			if strings.Contains(e.path, "/modules/") {
+				g.add(CodeModuleTampered, e.path, 0, "", "vendored module differs from the manifest")
+			} else {
+				g.add(CodeStaticFile, e.path, 0, "", "file differs from the manifest")
+			}
+		}
+	}
+	for _, p := range slices.Sorted(func(yield func(string) bool) {
+		for k := range m.Files {
+			if !yield(k) {
+				return
+			}
+		}
+	}) {
+		if !sha256Pattern.MatchString(m.Files[p]) || path.Clean(p) != p || path.IsAbs(p) || p == ManifestName {
+			g.add(CodeStaticFile, ManifestName, 0, "", "invalid entry of the manifest")
+			continue
+		}
+		if !seen[p] {
+			g.add(CodeStaticFile, p, 0, "", "file of the manifest absent")
+		}
+	}
+}
+
+// checkHCL scans the annotations of e, parses it and judges its blocks and
+// functions.
+func (g *gate) checkHCL(e entry) {
+	for i, line := range strings.Split(string(e.data), "\n") {
+		lower := strings.ToLower(line)
+		for _, a := range annotations {
+			for range strings.Count(lower, a) {
+				g.add(CodeForbiddenException, e.path, i+1, "", "exception annotation of a scanner")
+			}
+		}
+	}
+	f, diags := hclsyntax.ParseConfig(e.data, e.path, hcl.InitialPos)
+	if diags.HasErrors() {
+		line := 0
+		if d := diags[0]; d.Subject != nil {
+			line = d.Subject.Start.Line
+		}
+		g.add(CodeStaticParse, e.path, line, "", "HCL that does not parse")
+		return
+	}
+	body, ok := f.Body.(*hclsyntax.Body)
+	if !ok {
+		g.add(CodeStaticParse, e.path, 0, "", "HCL that does not parse")
+		return
+	}
+	g.checkFunctions(e.path, body)
+	if e.kind == kindModuleTst {
+		return // run blocks and mock providers: annotations and functions only
+	}
+	for _, a := range sortedAttributes(body) {
+		g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, "", "attribute at the top of a file")
+	}
+	for _, b := range body.Blocks {
+		g.checkTopBlock(e, b)
+	}
+}
+
+func sortedAttributes(b *hclsyntax.Body) []*hclsyntax.Attribute {
+	out := make([]*hclsyntax.Attribute, 0, len(b.Attributes))
+	for _, a := range b.Attributes {
+		out = append(out, a)
+	}
+	slices.SortFunc(out, func(a, b *hclsyntax.Attribute) int { return a.SrcRange.Start.Line - b.SrcRange.Start.Line })
+	return out
+}
+
+// checkFunctions refuses every call of a function outside the closed list,
+// provider functions included.
+func (g *gate) checkFunctions(file string, body *hclsyntax.Body) {
+	_ = hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
+		if fc, ok := n.(*hclsyntax.FunctionCallExpr); ok && !slices.Contains(functions, fc.Name) {
+			g.add(CodeStaticFunction, file, fc.NameRange.Start.Line, "", "function outside the closed list")
+		}
+		return nil
+	})
+}
+
+func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
+	line := b.TypeRange.Start.Line
+	address := strings.Join(append([]string{b.Type}, b.Labels...), ".")
+	if !slices.Contains(topBlocks, b.Type) {
+		g.add(CodeStaticBlock, e.path, line, address, "block outside the closed list")
+		return
+	}
+	switch b.Type {
+	case "terraform":
+		g.checkTerraform(e.path, b)
+	case "provider":
+		g.checkProvider(e, b, address)
+	case "module":
+		g.checkModule(e, b, address)
+	case "resource":
+		if len(b.Labels) > 0 && slices.Contains(refusedResources, b.Labels[0]) {
+			g.add(CodeStaticResource, e.path, line, address, "resource that writes to the host")
+		}
+		for _, nb := range b.Body.Blocks {
+			name := nb.Type
+			if name == "dynamic" && len(nb.Labels) > 0 {
+				name = nb.Labels[0]
+			}
+			if name == "provisioner" || name == "connection" {
+				g.add(CodeStaticBlock, e.path, nb.TypeRange.Start.Line, address, "provisioner or connection")
+			}
+		}
+	case "data":
+		if len(b.Labels) == 0 || !slices.Contains(dataSources, b.Labels[0]) {
+			g.add(CodeStaticDataSource, e.path, line, address, "data source outside the closed list")
+		}
+	}
+}
+
+// checkTerraform admits required_version and required_providers only, each
+// provider with its source in the list and an exact version.
+func (g *gate) checkTerraform(file string, b *hclsyntax.Block) {
+	for _, a := range sortedAttributes(b.Body) {
+		if a.Name != "required_version" {
+			g.add(CodeStaticAttribute, file, a.SrcRange.Start.Line, "terraform", "attribute of terraform outside the closed list")
+		}
+	}
+	for _, nb := range b.Body.Blocks {
+		if nb.Type != "required_providers" {
+			g.add(CodeStaticBlock, file, nb.TypeRange.Start.Line, "terraform."+nb.Type, "block of terraform outside the closed list")
+			continue
+		}
+		for _, inner := range nb.Body.Blocks {
+			g.add(CodeStaticBlock, file, inner.TypeRange.Start.Line, "terraform.required_providers", "block in required_providers")
+		}
+		for _, a := range sortedAttributes(nb.Body) {
+			if !requiredProvider(a.Expr) {
+				g.add(CodeStaticAttribute, file, a.SrcRange.Start.Line, "terraform.required_providers."+a.Name, "provider without a listed source and an exact version")
+			}
+		}
+	}
+}
+
+// requiredProvider reports whether expr is exactly {source, version}, the
+// source in the list, the version exact.
+func requiredProvider(expr hclsyntax.Expression) bool {
+	v, diags := expr.Value(nil)
+	if diags.HasErrors() || !v.IsKnown() || v.IsNull() || !v.Type().IsObjectType() && !v.Type().IsMapType() {
+		return false
+	}
+	m := v.AsValueMap()
+	if len(m) != 2 {
+		return false
+	}
+	src, ver := m["source"], m["version"]
+	if src == cty.NilVal || ver == cty.NilVal || src.Type() != cty.String || ver.Type() != cty.String || !src.IsKnown() || !ver.IsKnown() || src.IsNull() || ver.IsNull() {
+		return false
+	}
+	return slices.Contains(providerSources, src.AsString()) && exactVersion.MatchString(ver.AsString())
+}
+
+// checkProvider admits a provider block in a root only (never in a module),
+// with its attributes and nested blocks in the closed list of the provider.
+func (g *gate) checkProvider(e entry, b *hclsyntax.Block, address string) {
+	line := b.TypeRange.Start.Line
+	if e.kind != kindRootTF {
+		g.add(CodeStaticBlock, e.path, line, address, "provider block in a module")
+		return
+	}
+	body, ok := providerBodies[strings.Join(b.Labels, "")]
+	if len(b.Labels) != 1 || !ok {
+		g.add(CodeStaticBlock, e.path, line, address, "provider outside the closed list")
+		return
+	}
+	for _, a := range sortedAttributes(b.Body) {
+		if !slices.Contains(body.attrs, a.Name) {
+			g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "provider attribute outside the closed list")
+		}
+	}
+	for _, nb := range b.Body.Blocks {
+		nested, known := providerNested[nb.Type]
+		if !slices.Contains(body.blocks, nb.Type) || !known {
+			g.add(CodeStaticAttribute, e.path, nb.TypeRange.Start.Line, address, "provider block outside the closed list")
+			continue
+		}
+		if nested == nil {
+			continue
+		}
+		for _, a := range sortedAttributes(nb.Body) {
+			if !slices.Contains(nested, a.Name) {
+				g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "provider attribute outside the closed list")
+			}
+		}
+		for _, inner := range nb.Body.Blocks {
+			g.add(CodeStaticAttribute, e.path, inner.TypeRange.Start.Line, address, "provider block outside the closed list")
+		}
+	}
+}
+
+// checkModule admits, in a root of a bundle, a source ./modules/<name> of a
+// module vendored in the same root; in the example of a module, the source
+// ../.. only; nowhere a version.
+func (g *gate) checkModule(e entry, b *hclsyntax.Block, address string) {
+	line := b.TypeRange.Start.Line
+	if _, has := b.Body.Attributes["version"]; has {
+		g.add(CodeStaticModuleSource, e.path, line, address, "module with a version")
+		return
+	}
+	src, err := literalString(b.Body.Attributes["source"])
+	ok := false
+	switch {
+	case err != nil:
+	case g.mode == ModeModule:
+		ok = e.kind == kindRootTF && src == "../.."
+	case e.kind == kindRootTF:
+		if m := moduleSource.FindStringSubmatch(src); m != nil {
+			ok = g.modules[strings.SplitN(e.path, "/", 2)[0]+"/modules/"+m[1]]
+		}
+	}
+	if !ok {
+		g.add(CodeStaticModuleSource, e.path, line, address, "module source outside the closed list")
+	}
+}
+
+// literalString returns the value of an attribute holding a literal string.
+func literalString(a *hclsyntax.Attribute) (string, error) {
+	if a == nil {
+		return "", errors.New("absent")
+	}
+	if len(a.Expr.Variables()) > 0 { // a function call does not evaluate without context either
+		return "", errors.New("not a literal")
+	}
+	v, diags := a.Expr.Value(nil)
+	if diags.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		return "", errors.New("not a literal string")
+	}
+	return v.AsString(), nil
+}

@@ -155,7 +155,7 @@ Sortie lisible par défaut, `--json` sur toutes les commandes, codes retour stab
 | `rempart approve <CHG>` | Approuve (risque faible ou moyen uniquement ; au-delà, renvoie vers le web avec réauthentification) |
 | `rempart findings [--severity critical]` / `rempart findings show <FND>` | Liste et détail |
 | `rempart fix <FND>` | Lance la remédiation, renvoie la PR |
-| `rempart check <dossier>` | Valide une IaC locale avec la chaîne Rempart (usage en CI) |
+| `rempart check [--module] [--static] [--json] [--graph-input <entrée L3>] [--plan <plan.json>] <dossier>` | Valide un bundle Rempart ou un module interne avec la chaîne Rempart, sans réseau ni identifiant (usage en CI) ; codes 0, 1, 2. En M3-T03a : `--module`, `--static`, `--json` ; `--graph-input` et `--plan` avec M3-T03b et M3-T07 |
 | `rempart compliance export --framework nis2` | Export PDF et JSON |
 | `rempart runner install / status` | Installation et état du runner |
 | `rempart freeze` / `rempart unfreeze` | Coupe-circuit (administrateur, confirmation) |

@@ -451,7 +451,7 @@ func defaultRuleNames() []string {
 		"domain-pure", "adapters-edge", "sdk-confine-anthropic", "sdk-confine-temporal",
 		"sdk-confine-sql", "loops-agnostic", "fakes-wired-in-cmd", "loops-fake-tests-only",
 		"llm-adapters-evals-cli-only", "llm-calibration-evals-cli-only", "secrets-fake-dev-only",
-		"opa-confined", "exec-confined",
+		"opa-confined", "exec-confined", "hcl-confined",
 	}
 }
 
@@ -470,7 +470,7 @@ func TestDefaultRules(t *testing.T) {
 	}
 
 	t.Run("names_and_kinds", func(t *testing.T) {
-		kinds := []RuleKind{Restrict, Confine, Confine, Confine, Confine, Restrict, Confine, Confine, Confine, Confine, Confine, Confine, Confine}
+		kinds := []RuleKind{Restrict, Confine, Confine, Confine, Confine, Restrict, Confine, Confine, Confine, Confine, Confine, Confine, Confine, Confine}
 		names := defaultRuleNames()
 		if len(rules) != len(names) {
 			t.Fatalf("DefaultRules returned %d rules, want %d (%q)", len(rules), len(names), names)
@@ -689,6 +689,12 @@ func TestRuleDetectsViolation(t *testing.T) {
 			// (T8); the worker reaches it, never os/exec.
 			v("exec-confined", m+"/cmd/rempart-worker", "os/exec"),
 			v("exec-confined", m+"/internal/iacgen", "os/exec"),
+		}},
+		{"hcl-confined", []Violation{
+			// ADR 0014 D20: the HCL parser and go-cty are imported by
+			// internal/validate and internal/iacgen only (T6).
+			v("hcl-confined", m+"/cmd/rempart", "github.com/hashicorp/hcl/v2/hclsyntax"),
+			v("hcl-confined", m+"/internal/validate/toolexec", "github.com/zclconf/go-cty/cty"),
 		}},
 	}
 	if len(cases) != len(defaultRuleNames()) {

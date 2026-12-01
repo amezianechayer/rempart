@@ -1,0 +1,20 @@
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/validate",
+	"Imports": [
+		"github.com/hashicorp/hcl/v2",
+		"github.com/hashicorp/hcl/v2/hclsyntax",
+		"github.com/zclconf/go-cty/cty"
+	]
+}
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/iacgen/render",
+	"Imports": [
+		"github.com/hashicorp/hcl/v2/hclwrite"
+	]
+}
+{
+	"ImportPath": "github.com/amezianechayer/rempart/cmd/rempart",
+	"Imports": [
+		"github.com/amezianechayer/rempart/internal/validate"
+	]
+}

@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -120,6 +121,9 @@ func (w *Workspace) WriteFile(rel string, data []byte) error {
 	if rel == "." || strings.ContainsRune(rel, 0) || !fs.ValidPath(rel) {
 		return invalid("workspace path")
 	}
+	if !treeFile(rel) {
+		return invalid("file outside the closed list of the tree")
+	}
 	if dir := path.Dir(rel); dir != "." {
 		if err := w.root.MkdirAll(dir, 0o700); err != nil {
 			return invalid("workspace path")
@@ -137,6 +141,33 @@ func (w *Workspace) WriteFile(rel string, data []byte) error {
 		return fmt.Errorf("toolexec: workspace write: %w", werr)
 	}
 	return nil
+}
+
+// Closed list of the files of a tree (ADR 0014 D7, obligation (hq)): never a
+// state, a variable file, an override, a CLI or scanner configuration.
+var (
+	treeName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*\.(tf|tftest\.hcl)$`)
+	treeChart    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*\.tgz$`)
+	treeDir      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	treeDocNames = []string{"README.md", "SECURITY.md", ".terraform.lock.hcl", "rempart-bundle.json"}
+)
+
+// treeFile reports whether rel is in the closed list of the tree.
+func treeFile(rel string) bool {
+	parts := strings.Split(rel, "/")
+	base := parts[len(parts)-1]
+	for _, d := range parts[:len(parts)-1] {
+		if !treeDir.MatchString(d) {
+			return false
+		}
+	}
+	switch {
+	case base == "override.tf" || strings.HasSuffix(base, "_override.tf"):
+		return false
+	case treeName.MatchString(base), treeChart.MatchString(base):
+		return true
+	}
+	return slices.Contains(treeDocNames, base)
 }
 
 // Close removes the workspace; it is then refused by Run and WriteFile.

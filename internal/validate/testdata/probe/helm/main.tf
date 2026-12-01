@@ -17,6 +17,6 @@ provider "helm" {
 
 resource "helm_release" "r" {
   name      = "probe"
-  chart     = "${path.module}/chart"
+  chart     = "${path.module}/charts/probe-0.1.0.tgz"
   namespace = "probe"
 }

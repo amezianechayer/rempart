@@ -1,109 +1,248 @@
 #!/usr/bin/env python3
-"""Normalise les sorties JSON des outils de validation IaC vers le format Rempart.
+"""Normalise les sorties brutes des outils de validation IaC au format Rempart.
 
 Usage : normalize_findings.py <dossier_sorties_brutes>
-Fichiers lus s'ils existent : tofu-validate.json, tflint.json, checkov.json, trivy.json, conftest.json,
-exceptions.json (liste de findings produits par le détecteur d'exceptions).
-Écrit sur stdout : {"findings": [...], "fingerprint": "...", "score": N, "ok": bool}
+Fichiers lus s'ils existent (liste fermée) : tofu-validate.json, tflint.json,
+checkov.json, trivy.json, rempart.json (findings produits par Rempart : garde
+statique, fmt, échecs d'outil). Un autre fichier JSON du dossier est une erreur.
+Écrit sur stdout : {"findings": [...], "omitted": N, "fingerprint": "...",
+"score": N, "ok": bool}.
+
+Parité exacte avec internal/validate.Normalize (ADR 0014 D6, ADR 0015 E5),
+prouvée par TestNormalizeParityWithScript :
+- sortie vide, illisible, de forme inattendue : TOOL_OUTPUT_INVALID critique ;
+- table de sévérités fermée par outil, valeur inconnue : critique ;
+- champs texte : C0, DEL, C1 et contrôles bidirectionnels en \\uXXXX, espaces
+  ASCII retirés aux bords, 500 runes au plus ;
+- ordre, score et empreinte (netstrings) de internal/loops/domain ;
+- 100 findings au plus, compteur d'omis.
+Lancé par python3 -I ; aucune dépendance hors bibliothèque standard.
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
-SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
-SCORE = {"critical": 100, "high": 20, "medium": 5, "low": 1, "info": 0}
+SOURCES = {
+    "tofu-validate.json": "tofu",
+    "tflint.json": "tflint",
+    "checkov.json": "checkov",
+    "trivy.json": "trivy",
+    "rempart.json": "rempart",
+}
+WEIGHT = {"critical": 100, "high": 20, "medium": 5, "low": 1, "info": 0}
+TFLINT_SEVERITY = {"error": "high", "warning": "medium", "notice": "low"}
+UPPER_SEVERITY = {"LOW": "low", "MEDIUM": "medium", "HIGH": "high", "CRITICAL": "critical"}
+REMPART_FIELDS = ("code", "source", "severity", "resource", "file", "line", "message")
+MAX_FINDINGS = 100
+MAX_RUNES = 500
+MAX_LINE = 10_000_000
+INT64 = (-(2**63), 2**63 - 1)
+SURROGATES = re.compile("[\ud800-\udfff]")
 
 
-def f(code, source, severity, resource="", file="", line=0, message=""):
-    sev = (severity or "medium").lower()
-    if sev not in SEV_ORDER:
-        sev = "medium"
-    return {"code": str(code), "source": source, "severity": sev, "resource": resource or "",
-            "file": file or "", "line": int(line or 0), "message": (message or "").strip()[:500]}
+class Shape(Exception):
+    """Sortie de forme inattendue."""
 
 
-def load(path: Path):
-    if not path.exists() or path.stat().st_size == 0:
-        return None
+def _no_constant(name):
+    raise Shape(name)
+
+
+def decode_one(raw: bytes):
+    """Une seule valeur JSON, suivie d'espaces JSON seulement, comme le Go."""
     try:
-        return json.loads(path.read_text())
-    except json.JSONDecodeError:
-        return None
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise Shape("utf-8") from e
+    try:
+        return json.loads(text, parse_constant=_no_constant)
+    except (json.JSONDecodeError, RecursionError, ValueError) as e:
+        raise Shape("json") from e
 
 
-def from_tofu(d):
+def escaped(c: str) -> bool:
+    o = ord(c)
+    return (o < 0x20 or o == 0x7F or 0x80 <= o <= 0x9F or o in (0x061C, 0x200E, 0x200F)
+            or 0x202A <= o <= 0x202E or 0x2066 <= o <= 0x2069)
+
+
+def untrusted(s: str) -> str:
+    s = SURROGATES.sub("�", s)
+    out = "".join(f"\\u{ord(c):04x}" if escaped(c) else c for c in s)
+    return out.strip(" ")[:MAX_RUNES]
+
+
+def finding(code, source, severity, resource, file, line, message):
+    return {"code": untrusted(code), "source": untrusted(source), "severity": severity,
+            "resource": untrusted(resource), "file": untrusted(file), "line": line,
+            "message": untrusted(message)}
+
+
+def obj(v, lenient=False):
+    if isinstance(v, dict):
+        return v
+    if v is None and lenient:
+        return {}
+    raise Shape("object")
+
+
+def arr(v):
+    if isinstance(v, list):
+        return v
+    if v is None:
+        return []
+    raise Shape("array")
+
+
+def objects(v):
     out = []
-    for diag in (d or {}).get("diagnostics", []):
-        if diag.get("severity") != "error":
+    for e in arr(v):
+        out.append(obj(e))
+    return out
+
+
+def sub(o, key):
+    v = o.get(key)
+    return v if isinstance(v, dict) else {}
+
+
+def text(o, key):
+    v = o.get(key)
+    return v if isinstance(v, str) else ""
+
+
+def line_of(v):
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0 or v > MAX_LINE:
+        return 0
+    return v
+
+
+def parse_tofu(v):
+    top = obj(v)
+    out = []
+    for d in objects(top.get("diagnostics")):
+        if text(d, "severity") == "warning":
             continue
-        rng = diag.get("range") or {}
-        out.append(f("TOFU_VALIDATE", "tofu", "critical", "", rng.get("filename"),
-                     (rng.get("start") or {}).get("line"), f"{diag.get('summary', '')}: {diag.get('detail', '')}"))
+        rng = sub(d, "range")
+        out.append(finding("TOFU_VALIDATE", "tofu", "critical", "", text(rng, "filename"),
+                           line_of(sub(rng, "start").get("line")), text(d, "summary") + ": " + text(d, "detail")))
     return out
 
 
-def from_tflint(d):
-    sevmap = {"error": "high", "warning": "medium", "notice": "low", "info": "low"}
+def parse_tflint(v):
+    top = obj(v)
+    issues = objects(top.get("issues"))
+    errors = objects(top.get("errors"))
     out = []
-    for i in (d or {}).get("issues", []):
-        rng = i.get("range") or {}
-        rule = i.get("rule") or {}
-        out.append(f(rule.get("name", "TFLINT"), "tflint", sevmap.get((rule.get("severity") or "").lower(), "medium"),
-                     "", rng.get("filename"), (rng.get("start") or {}).get("line"), i.get("message")))
-    for e in (d or {}).get("errors", []):
-        out.append(f("TFLINT_ERROR", "tflint", "high", message=e.get("message")))
+    for i in issues:
+        rule, rng = sub(i, "rule"), sub(i, "range")
+        sev = TFLINT_SEVERITY.get(text(rule, "severity"), "critical")
+        out.append(finding(text(rule, "name") or "TFLINT", "tflint", sev, "", text(rng, "filename"),
+                           line_of(sub(rng, "start").get("line")), text(i, "message")))
+    for e in errors:
+        out.append(finding("TFLINT_ERROR", "tflint", "high", "", "", 0, text(e, "message")))
     return out
 
 
-def from_checkov(d):
-    reports = d if isinstance(d, list) else [d] if d else []
+def parse_checkov(v):
+    if isinstance(v, dict):
+        reports = [v]
+    elif isinstance(v, list):
+        reports = objects(v)
+    else:
+        raise Shape("checkov")
     out = []
     for r in reports:
-        for c in ((r or {}).get("results") or {}).get("failed_checks", []):
-            lines = c.get("file_line_range") or [0]
-            out.append(f(c.get("check_id"), "checkov", c.get("severity") or "medium", c.get("resource"),
-                         c.get("file_path"), lines[0], c.get("check_name")))
+        results = obj(r.get("results"), lenient=True)
+        for c in objects(results.get("failed_checks")):
+            sev = "medium"  # Checkov sans clé de plateforme ne donne aucune sévérité
+            if c.get("severity") is not None:
+                sev = UPPER_SEVERITY.get(text(c, "severity"), "critical")
+            rng = c.get("file_line_range")
+            line = line_of(rng[0]) if isinstance(rng, list) and rng else 0
+            out.append(finding(text(c, "check_id") or "CHECKOV", "checkov", sev, text(c, "resource"),
+                               text(c, "file_path"), line, text(c, "check_name")))
     return out
 
 
-def from_trivy(d):
+def parse_trivy(v):
+    top = obj(v)
     out = []
-    for res in (d or {}).get("Results", []) or []:
-        for m in res.get("Misconfigurations", []) or []:
-            if m.get("Status") == "PASS":
+    for res in objects(top.get("Results")):
+        for m in objects(res.get("Misconfigurations")):
+            if text(m, "Status") == "PASS":
                 continue
-            cm = m.get("CauseMetadata") or {}
-            out.append(f(m.get("AVDID") or m.get("ID"), "trivy", m.get("Severity"), cm.get("Resource"),
-                         res.get("Target"), cm.get("StartLine"), f"{m.get('Title', '')}: {m.get('Message', '')}"))
+            cause = sub(m, "CauseMetadata")
+            out.append(finding(text(m, "AVDID") or text(m, "ID") or "TRIVY", "trivy",
+                               UPPER_SEVERITY.get(text(m, "Severity"), "critical"), text(cause, "Resource"),
+                               text(res, "Target"), line_of(cause.get("StartLine")),
+                               text(m, "Title") + ": " + text(m, "Message")))
     return out
 
 
-def from_conftest(d):
+def parse_rempart(v):
+    if not isinstance(v, list):
+        raise Shape("rempart")
     out = []
-    for file_res in d or []:
-        for kind, default_sev in (("failures", "high"), ("warnings", "low")):
-            for x in file_res.get(kind, []) or []:
-                meta = x.get("metadata") or {}
-                out.append(f(meta.get("control_id", "CONFTEST"), "conftest", meta.get("severity", default_sev),
-                             meta.get("resource", ""), file_res.get("filename"), 0, x.get("msg")))
+    for e in v:
+        if not isinstance(e, dict) or set(e) != set(REMPART_FIELDS):
+            raise Shape("rempart")
+        for k in REMPART_FIELDS:
+            if k != "line" and not isinstance(e[k], str):
+                raise Shape("rempart")
+        line = e["line"]
+        if isinstance(line, bool) or not isinstance(line, int) or not INT64[0] <= line <= INT64[1]:
+            raise Shape("rempart")
+        if line < 0 or line > MAX_LINE:
+            line = 0
+        sev = e["severity"] if e["severity"] in WEIGHT else "critical"
+        out.append(finding(e["code"], e["source"], sev, e["resource"], e["file"], line, e["message"]))
     return out
+
+
+PARSERS = {"tofu": parse_tofu, "tflint": parse_tflint, "checkov": parse_checkov,
+           "trivy": parse_trivy, "rempart": parse_rempart}
+
+
+def utf8_key(s: str):
+    return s.encode("utf-8")
+
+
+def sort_key(x):
+    return (-WEIGHT[x["severity"]], utf8_key(x["severity"]), utf8_key(x["file"]), x["line"],
+            utf8_key(x["code"]), utf8_key(x["resource"]), utf8_key(x["source"]), utf8_key(x["message"]))
+
+
+def netstring(s: str) -> bytes:
+    b = s.encode("utf-8")
+    return str(len(b)).encode() + b":" + b + b","
+
+
+def fingerprint(findings) -> str:
+    couples = sorted({(x["code"], x["resource"]) for x in findings if WEIGHT[x["severity"]] >= WEIGHT["medium"]},
+                     key=lambda c: (utf8_key(c[0]), utf8_key(c[1])))
+    return hashlib.sha256(b"".join(netstring(c) + netstring(r) for c, r in couples)).hexdigest()
 
 
 def normalize(raw_dir: Path) -> dict:
     findings = []
-    findings += from_tofu(load(raw_dir / "tofu-validate.json"))
-    findings += from_tflint(load(raw_dir / "tflint.json"))
-    findings += from_checkov(load(raw_dir / "checkov.json"))
-    findings += from_trivy(load(raw_dir / "trivy.json"))
-    findings += from_conftest(load(raw_dir / "conftest.json"))
-    findings += load(raw_dir / "exceptions.json") or []
-    findings.sort(key=lambda x: (SEV_ORDER[x["severity"]], x["file"], x["line"], x["code"]))
-    significant = sorted({f"{x['code']}|{x['resource'] or x['file']}" for x in findings
-                          if SEV_ORDER[x["severity"]] <= SEV_ORDER["medium"]})
-    fp = hashlib.sha256("\n".join(significant).encode()).hexdigest() if significant else ""
-    score = sum(SCORE[x["severity"]] for x in findings)
-    return {"findings": findings, "fingerprint": fp, "score": score, "ok": not significant}
+    for path in sorted(raw_dir.iterdir(), key=lambda p: p.name.encode("utf-8")):
+        if not path.name.endswith(".json"):
+            continue
+        source = SOURCES.get(path.name)
+        if source is None:
+            raise SystemExit(f"normalize_findings.py: sortie brute inconnue {path.name!r}")
+        try:
+            findings += PARSERS[source](decode_one(path.read_bytes()))
+        except Shape:
+            findings.append(finding("TOOL_OUTPUT_INVALID", source, "critical", "", "", 0, "unreadable output of " + source))
+    ordered = sorted(findings, key=sort_key)
+    top = ordered[:MAX_FINDINGS]
+    return {"findings": top, "omitted": len(ordered) - len(top), "fingerprint": fingerprint(findings),
+            "score": sum(WEIGHT[x["severity"]] for x in findings),
+            "ok": not any(WEIGHT[x["severity"]] >= WEIGHT["medium"] for x in findings)}
 
 
 if __name__ == "__main__":

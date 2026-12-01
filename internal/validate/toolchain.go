@@ -369,7 +369,44 @@ func LoadToolchain(lock []byte, cacheDir string) (*Toolchain, error) {
 	if err := os.WriteFile(tc.cliConfigPath(), cfg, 0o400); err != nil {
 		return fail(fmt.Errorf("validate: CLI configuration: %w", err))
 	}
+	if err := os.WriteFile(tc.tflintConfigPath(), tflintConfig(lf), 0o400); err != nil {
+		return fail(fmt.Errorf("validate: tflint configuration: %w", err))
+	}
 	return tc, nil
+}
+
+// tool is Tool on a toolchain that may be nil (no tool at all).
+func (tc *Toolchain) tool(name string) (toolexec.Tool, bool) {
+	if tc == nil {
+		return toolexec.Tool{}, false
+	}
+	return tc.Tool(name)
+}
+
+// tofuEnv, tflintEnv and tflintConfigPath are nil-safe: a nil toolchain runs
+// no tool.
+func (tc *Toolchain) tofuEnv() []string {
+	if tc == nil {
+		return nil
+	}
+	return tc.TofuEnv()
+}
+
+func (tc *Toolchain) tflintEnv() []string {
+	if tc == nil {
+		return nil
+	}
+	return tc.TFLintEnv()
+}
+
+// tflintConfigPath is the tflint configuration of the private copy: the
+// rulesets of the lock, local modules inspected; the tree never brings its
+// own (D7).
+func (tc *Toolchain) tflintConfigPath() string {
+	if tc == nil {
+		return ""
+	}
+	return filepath.Join(tc.private, "tflint.hcl")
 }
 
 // Tool returns the locked tool name, run from its private copy.
@@ -380,7 +417,12 @@ func (tc *Toolchain) Tool(name string) (toolexec.Tool, bool) {
 
 // ReadOnlyRoots is the private copy (binaries, plugins, mirror, CLI
 // configuration), for toolexec.Spec.ReadOnly (ADR 0015 D11).
-func (tc *Toolchain) ReadOnlyRoots() []string { return []string{tc.private} }
+func (tc *Toolchain) ReadOnlyRoots() []string {
+	if tc == nil {
+		return nil
+	}
+	return []string{tc.private}
+}
 
 // cliConfigPath is the CLI configuration of OpenTofu in the private copy.
 func (tc *Toolchain) cliConfigPath() string { return filepath.Join(tc.private, "tofu.tfrc") }
@@ -439,6 +481,23 @@ func (tc *Toolchain) Close() error {
 		return nil
 	}
 	return os.RemoveAll(tc.private) //nolint:gosec // G703: the private directory this process created with os.MkdirTemp.
+}
+
+// tflintConfig is the tflint configuration of the lock: each ruleset by its
+// source and exact version (found in TFLINT_PLUGIN_DIR, never installed),
+// local modules inspected. Every value comes from the closed grammar of the
+// lock.
+func tflintConfig(lf lockFile) []byte {
+	var b strings.Builder
+	b.WriteString("# Rendered by Rempart from scripts/iac-tools.lock.json (ADR 0014 D15).\nconfig {\n  call_module_type = \"local\"\n}\n")
+	for _, t := range lf.Tools {
+		if t.Kind != "tflint-plugin" {
+			continue
+		}
+		name := strings.TrimPrefix(t.PluginSource, "github.com/terraform-linters/tflint-ruleset-")
+		b.WriteString("\nplugin \"" + name + "\" {\n  enabled = true\n  version = \"" + t.Version + "\"\n  source  = \"" + t.PluginSource + "\"\n}\n")
+	}
+	return []byte(b.String())
 }
 
 // TofuCLIConfig is the OpenTofu CLI configuration of D15: providers of the

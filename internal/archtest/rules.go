@@ -209,6 +209,12 @@ func DefaultRules(module string) []Rule {
 			Targets:     []string{"os/exec"},
 			AllowedFrom: []string{m("internal/validate/toolexec"), m("internal/archtest"), m("cmd/rempart-evals")},
 		},
+		{ // ADR 0014 D20: the HCL parser and go-cty, the static gate and the
+			// render of the IaC only (T6).
+			Name: "hcl-confined", Kind: Confine,
+			Targets:     []string{"github.com/hashicorp/hcl/...", "github.com/zclconf/go-cty/..."},
+			AllowedFrom: []string{m("internal/validate"), m("internal/iacgen/...")},
+		},
 	}
 }
 

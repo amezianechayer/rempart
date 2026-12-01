@@ -1,0 +1,396 @@
+package validate
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+
+	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
+	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
+	"github.com/amezianechayer/rempart/internal/validate/toolexec"
+)
+
+// runTool is the only runner of the chain (ADR 0014 D6, rule exec-confined):
+// toolexec.Run; a test of this package replaces it to prove the order and the
+// short circuit without running the tools.
+var runTool = toolexec.Run
+
+// probeIsolation is the isolation probe of ADR 0015; a test of this package
+// replaces it.
+var probeIsolation = toolexec.Probe
+
+// Options bound one run of the chain.
+type Options struct {
+	Mode           Mode
+	Timeout        time.Duration // per tool run
+	MaxOutputBytes int64         // per output stream of a tool
+}
+
+// toolStages and portStages are the stages after the gate, in the order of
+// D6; the port stages (plan, policy, equivalence, cost) are not evaluated
+// until their ports exist (M3-T03b).
+var (
+	toolStages = []vdomain.Stage{
+		vdomain.StageFmt, vdomain.StageInit, vdomain.StageValidate,
+		vdomain.StageTflint, vdomain.StageCheckov, vdomain.StageTrivy,
+	}
+	portStages = []vdomain.Stage{vdomain.StagePlan, vdomain.StagePolicy, vdomain.StageEquivalence, vdomain.StageCost}
+)
+
+// registry is the registry of the providers of the lock.
+const registry = "registry.opentofu.org/"
+
+// Run is the chain of D6 on the tree bundle: the static gate first (no tool
+// on a refused tree), then, root by root, fmt, init on the private mirror
+// with the lock file rendered from the lock of the repository (obligation
+// (hm)), validate, then tflint, Checkov and Trivy in parallel, every tool
+// through toolexec under the full isolation of ADR 0015; it stops at the
+// first blocking stage (a finding of medium or more, or a failure), the
+// following ones skipped. It fails closed: a missing tool, a failed run, an
+// exit code outside the table of the tool, an unreadable output or an
+// unavailable isolation is a critical finding. A nil toolchain is a toolchain
+// without any tool. An error is returned for a cancelled context or a broken
+// workspace only.
+func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.Report, error) {
+	if (o.Mode != ModeBundle && o.Mode != ModeModule) || o.Timeout <= 0 || o.MaxOutputBytes <= 0 {
+		return vdomain.Report{}, errors.New("validate: invalid chain options")
+	}
+	roots := chainRoots(bundle, o.Mode)
+	static := Static(bundle, o.Mode)
+	stages := []vdomain.StageResult{{Stage: vdomain.StageStatic, Status: statusOf(static, false)}}
+	all := slices.Clone(static)
+	if len(static) > 0 {
+		for _, r := range roots {
+			stages = append(stages, skipped(r, o.Mode, append(slices.Clone(toolStages), portStages...))...)
+		}
+		return withStages(all, stages), nil
+	}
+	iso := probeIsolation(ctx)
+	blocked := false
+	for _, root := range roots {
+		if blocked {
+			stages = append(stages, skipped(root, o.Mode, append(slices.Clone(toolStages), portStages...))...)
+			continue
+		}
+		rs, f, b, err := runRoot(ctx, tc, bundle, root, iso, o)
+		if err != nil {
+			return vdomain.Report{}, err
+		}
+		stages, all, blocked = append(stages, rs...), append(all, f...), b
+	}
+	return withStages(all, stages), nil
+}
+
+// StaticReport is the report of the static gate alone (rempart check
+// --static).
+func StaticReport(static []loopsdomain.Finding) vdomain.Report {
+	return withStages(static, []vdomain.StageResult{{Stage: vdomain.StageStatic, Status: statusOf(static, false)}})
+}
+
+func withStages(all []loopsdomain.Finding, stages []vdomain.StageResult) vdomain.Report {
+	r := newReport(all)
+	r.Stages = stages
+	return r
+}
+
+// chainRoots are the roots of the tree: the roots of a bundle present, in
+// their order, or the module itself.
+func chainRoots(bundle fs.FS, m Mode) []string {
+	if m == ModeModule {
+		return []string{"."}
+	}
+	var out []string
+	for _, r := range bundleRoots {
+		if info, err := fs.Stat(bundle, r); err == nil && info.IsDir() {
+			out = append(out, r)
+		}
+	}
+	if len(out) == 0 {
+		return []string{bundleRoots[0]}
+	}
+	return out
+}
+
+// rootLabel is the root of a stage result: the root of a bundle, none for a
+// module.
+func rootLabel(root string, m Mode) string {
+	if m == ModeModule {
+		return ""
+	}
+	return root
+}
+
+func skipped(root string, m Mode, stages []vdomain.Stage) []vdomain.StageResult {
+	out := make([]vdomain.StageResult, 0, len(stages))
+	for _, s := range stages {
+		out = append(out, vdomain.StageResult{Stage: s, Status: vdomain.StatusSkipped, Root: rootLabel(root, m)})
+	}
+	return out
+}
+
+// statusOf is the status of a stage with findings f.
+func statusOf(f []loopsdomain.Finding, failed bool) vdomain.StageStatus {
+	switch {
+	case failed:
+		return vdomain.StatusFailed
+	case len(f) > 0:
+		return vdomain.StatusFindings
+	}
+	return vdomain.StatusOK
+}
+
+// blocking reports whether a stage stops the chain.
+func blocking(f []loopsdomain.Finding, failed bool) bool {
+	if failed {
+		return true
+	}
+	for _, x := range f {
+		if x.Severity.Weight() >= loopsdomain.SeverityMedium.Weight() {
+			return true
+		}
+	}
+	return false
+}
+
+// toolFinding builds a critical finding of Rempart about a tool, with a fixed
+// message: never an output of the tool.
+func toolFinding(code, source, message string) loopsdomain.Finding {
+	return finding(code, source, loopsdomain.SeverityCritical, "", "", 0, message)
+}
+
+// stageOutcome is the outcome of one stage of one root.
+type stageOutcome struct {
+	findings []loopsdomain.Finding
+	failed   bool
+	code     int // exit code of the tool, when it ran
+}
+
+// rootRun is the run of the tools on one root.
+type rootRun struct {
+	ctx  context.Context
+	tc   *Toolchain
+	ws   *toolexec.Workspace
+	o    Options
+	root string
+}
+
+func runRoot(ctx context.Context, tc *Toolchain, bundle fs.FS, root string, iso toolexec.Isolation, o Options) ([]vdomain.StageResult, []loopsdomain.Finding, bool, error) {
+	label := rootLabel(root, o.Mode)
+	var stages []vdomain.StageResult
+	var all []loopsdomain.Finding
+	result := func(s vdomain.Stage, out stageOutcome, tool string) bool {
+		r := vdomain.StageResult{Stage: s, Status: statusOf(out.findings, out.failed), Root: label}
+		if t, ok := tc.tool(tool); ok {
+			r.Tool, r.Version = t.Name, t.Version
+		}
+		stages = append(stages, r)
+		all = append(all, out.findings...)
+		return blocking(out.findings, out.failed)
+	}
+	rest := func(from vdomain.Stage) {
+		i := slices.Index(toolStages, from)
+		stages = append(stages, skipped(root, o.Mode, append(slices.Clone(toolStages[i:]), portStages...))...)
+	}
+	if iso.Level != toolexec.LevelFull {
+		result(vdomain.StageFmt, stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolIsolationUnavailable, "rempart", "full tool isolation unavailable (ADR 0015)")}, failed: true}, "tofu")
+		rest(vdomain.StageInit)
+		return stages, all, true, nil
+	}
+	rootFS := bundle
+	if root != "." {
+		sub, err := fs.Sub(bundle, root)
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("validate: root %s: %w", root, err)
+		}
+		rootFS = sub
+	}
+	ws, err := toolexec.NewWorkspace()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	defer func() { _ = ws.Close() }()
+	lockErr, err := fillWorkspace(ws, rootFS, tc)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	rr := rootRun{ctx: ctx, tc: tc, ws: ws, o: o, root: label}
+
+	if result(vdomain.StageFmt, rr.fmt(), "tofu") {
+		rest(vdomain.StageInit)
+		return stages, all, true, ctx.Err()
+	}
+	init := rr.run("tofu", []string{"init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color"}, tc.tofuEnv(), true, []int{0}, "")
+	if lockErr {
+		init = stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, "tofu", "provider outside the lock of the repository")}, failed: true}
+	}
+	if result(vdomain.StageInit, init, "tofu") {
+		rest(vdomain.StageValidate)
+		return stages, all, true, ctx.Err()
+	}
+	if result(vdomain.StageValidate, rr.run("tofu", []string{"validate", "-json", "-no-color"}, tc.tofuEnv(), true, []int{0, 1}, "tofu"), "tofu") {
+		rest(vdomain.StageTflint)
+		return stages, all, true, ctx.Err()
+	}
+	var scanners [3]stageOutcome
+	var wg sync.WaitGroup
+	for i, f := range []func() stageOutcome{
+		func() stageOutcome {
+			return rr.run("tflint", []string{"--format=json", "--no-color", "--config=" + tc.tflintConfigPath()}, tc.tflintEnv(), false, []int{0, 2}, "tflint")
+		},
+		func() stageOutcome {
+			return rr.run("checkov", []string{"-d", ".", "-o", "json", "--quiet", "--skip-download"}, nil, false, []int{0, 1}, "checkov")
+		},
+		func() stageOutcome {
+			return rr.run("trivy", []string{"config", "--format=json", "--quiet", "--skip-check-update", "--disable-telemetry", "."}, nil, false, []int{0}, "trivy")
+		},
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			scanners[i] = f()
+		}()
+	}
+	wg.Wait()
+	b := false
+	for i, s := range []vdomain.Stage{vdomain.StageTflint, vdomain.StageCheckov, vdomain.StageTrivy} {
+		b = result(s, scanners[i], []string{"tflint", "checkov", "trivy"}[i]) || b
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	if b {
+		stages = append(stages, skipped(root, o.Mode, portStages)...)
+		return stages, all, true, nil
+	}
+	for _, s := range portStages {
+		stages = append(stages, vdomain.StageResult{Stage: s, Status: vdomain.StatusNotEvaluated, Root: label})
+	}
+	return stages, all, false, nil
+}
+
+// fillWorkspace writes every file of the root into the tree of ws, but the
+// lock file of the root, which is rendered from the lock of the repository
+// for the providers the root requires (obligation (hm)); lockErr when a
+// required provider is outside the lock.
+func fillWorkspace(ws *toolexec.Workspace, rootFS fs.FS, tc *Toolchain) (lockErr bool, err error) {
+	var sources []string
+	err = fs.WalkDir(rootFS, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || path.Base(p) == ".terraform.lock.hcl" {
+			return nil
+		}
+		data, err := fs.ReadFile(rootFS, p)
+		if err != nil {
+			return err
+		}
+		if strings.HasSuffix(p, ".tf") {
+			sources = append(sources, requiredSources(p, data)...)
+		}
+		return ws.WriteFile(p, data)
+	})
+	if err != nil {
+		return false, fmt.Errorf("validate: workspace: %w", err)
+	}
+	slices.Sort(sources)
+	sources = slices.Compact(sources)
+	if len(sources) == 0 || tc == nil {
+		return false, nil
+	}
+	lock, lerr := tc.ProviderLockFile(sources...)
+	if lerr != nil {
+		return true, nil //nolint:nilerr // a provider outside the lock is a finding of the init stage, not a fault of the chain
+	}
+	if err := ws.WriteFile(".terraform.lock.hcl", lock); err != nil {
+		return false, fmt.Errorf("validate: workspace: %w", err)
+	}
+	return false, nil
+}
+
+// requiredSources returns the registry sources of the required_providers of
+// a file the gate admitted.
+func requiredSources(name string, data []byte) []string {
+	f, diags := hclsyntax.ParseConfig(data, name, hcl.InitialPos)
+	body, ok := f.Body.(*hclsyntax.Body)
+	if diags.HasErrors() || !ok {
+		return nil
+	}
+	var out []string
+	for _, b := range body.Blocks {
+		if b.Type != "terraform" {
+			continue
+		}
+		for _, rp := range b.Body.Blocks {
+			if rp.Type != "required_providers" {
+				continue
+			}
+			for _, a := range rp.Body.Attributes {
+				v, d := a.Expr.Value(nil)
+				if d.HasErrors() || !v.Type().IsObjectType() || !v.Type().HasAttribute("source") {
+					continue
+				}
+				if src := v.GetAttr("source"); src.IsKnown() && !src.IsNull() && src.Type().FriendlyName() == "string" {
+					out = append(out, registry+src.AsString())
+				}
+			}
+		}
+	}
+	return out
+}
+
+// run runs tool with args on the root and turns its outcome into findings:
+// an exit code outside okCodes, a failed run, an unreadable output are
+// critical findings; source names the parser of its standard output (none
+// for init and fmt). Its standard error is never read.
+func (rr rootRun) run(tool string, args, env []string, writeData bool, okCodes []int, source string) stageOutcome {
+	t, ok := rr.tc.tool(tool)
+	if !ok {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolMissing, tool, "tool missing from the toolchain")}, failed: true}
+	}
+	res, err := runTool(rr.ctx, toolexec.Spec{
+		Tool: t, Args: args, Workspace: rr.ws, Env: env, WriteData: writeData, ReadOnly: rr.tc.ReadOnlyRoots(),
+		Timeout: rr.o.Timeout, MaxStdout: rr.o.MaxOutputBytes, MaxStderr: rr.o.MaxOutputBytes,
+	})
+	switch {
+	case errors.Is(err, toolexec.ErrIsolationUnavailable), errors.Is(err, toolexec.ErrIsolationSetup):
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolIsolationUnavailable, tool, "tool isolation failed")}, failed: true}
+	case errors.Is(err, toolexec.ErrOutputTooLarge):
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, tool, "output over its bound")}, failed: true}
+	case err != nil:
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, tool, "run failed")}, failed: true}
+	case !slices.Contains(okCodes, res.ExitCode):
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, tool, "exit code outside the table of the tool")}, failed: true}
+	case source == "":
+		return stageOutcome{code: res.ExitCode}
+	}
+	f, perr := parseRaw(source, res.Stdout)
+	if perr != nil {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, tool, "unreadable output of "+tool)}, failed: true}
+	}
+	for i := range f {
+		if rr.root != "" && f[i].File != "" {
+			f[i].File = untrusted(rr.root + "/" + strings.TrimPrefix(f[i].File, "/"))
+		}
+	}
+	return stageOutcome{findings: f, code: res.ExitCode}
+}
+
+// fmt runs tofu fmt -check: 0 formatted, 3 unformatted (TOFU_FMT, low, not
+// blocking), anything else a failure.
+func (rr rootRun) fmt() stageOutcome {
+	out := rr.run("tofu", []string{"fmt", "-check", "-recursive", "-list=false", "-no-color"}, rr.tc.tofuEnv(), false, []int{0, 3}, "")
+	if !out.failed && out.code == 3 {
+		out.findings = []loopsdomain.Finding{finding(CodeTofuFmt, "tofu", loopsdomain.SeverityLow, "", "", 0, "files not formatted (tofu fmt)")}
+	}
+	return out
+}

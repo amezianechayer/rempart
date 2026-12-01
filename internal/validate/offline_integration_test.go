@@ -3,6 +3,9 @@
 package validate
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,6 +107,12 @@ func probeTree(t *testing.T, tc *Toolchain, name string) *toolexec.Workspace {
 	}
 	t.Cleanup(func() { _ = ws.Close() })
 	src := filepath.Join("testdata", "probe", name)
+	// A chart directory of the probe enters the tree as an archive
+	// charts/<name>-<version>.tgz, the only form ADR 0014 D7 admits (obligation
+	// (hq): the tree takes the closed list of files only).
+	var chart bytes.Buffer
+	gz := gzip.NewWriter(&chart)
+	tw := tar.NewWriter(gz)
 	err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -113,10 +122,28 @@ func probeTree(t *testing.T, tc *Toolchain, name string) *toolexec.Workspace {
 		if err != nil {
 			return err
 		}
+		if inChart, ok := strings.CutPrefix(filepath.ToSlash(rel), "chart/"); ok {
+			if err := tw.WriteHeader(&tar.Header{Name: "probe/" + inChart, Mode: 0o644, Size: int64(len(b)), Typeflag: tar.TypeReg}); err != nil {
+				return err
+			}
+			_, err := tw.Write(b)
+			return err
+		}
 		return ws.WriteFile(filepath.ToSlash(rel), b)
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if name == "helm" {
+		if err := ws.WriteFile("charts/probe-0.1.0.tgz", chart.Bytes()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lockHCL, err := tc.ProviderLockFile(probeSources[name])
 	if err != nil {

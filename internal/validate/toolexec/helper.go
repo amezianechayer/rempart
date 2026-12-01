@@ -45,6 +45,10 @@ const (
 const (
 	statusReady   = 'R'
 	statusProbeOK = 'K'
+	// statusExec is the last byte before the exec of the tool (obligation
+	// (hz)): a helper that dies after statusReady without it is a failed
+	// setup, never an exit code of the tool.
+	statusExec = 'E'
 )
 
 // sysMemfdCreate is memfd_create(2) by architecture: the repository has no
@@ -297,7 +301,7 @@ func launch(ctx context.Context, cfg helperConfig, bin *os.File, stdout, stderr 
 		return cmd.ProcessState, errSetup{code: '?'}
 	case cfg.Probe && (len(st) != 2 || st[1] != statusProbeOK):
 		return cmd.ProcessState, errSetup{code: last(st)}
-	case !cfg.Probe && len(st) != 1:
+	case !cfg.Probe && (len(st) != 2 || st[1] != statusExec):
 		return cmd.ProcessState, errSetup{code: last(st)}
 	}
 	var exitErr *exec.ExitError
@@ -346,6 +350,9 @@ func helperMain() int {
 	if err := dec.Decode(&cfg); err != nil || !cfg.valid() {
 		return fail('C')
 	}
+	if cfg.Test != nil && cfg.Test.PanicAfterReady {
+		panic("toolexec: test hook, helper dies after its ready byte")
+	}
 	if code := buildTree(&cfg); code != 0 {
 		return fail(code)
 	}
@@ -361,6 +368,9 @@ func helperMain() int {
 	if cfg.Probe {
 		_, _ = status.Write([]byte{statusProbeOK})
 		return 0
+	}
+	if _, err := status.Write([]byte{statusExec}); err != nil {
+		return 127
 	}
 	_ = syscall.Exec(cfg.Tool, cfg.Args, cfg.Env) //nolint:gosec // G204: the sealed copy of a locked tool, arguments as an array (ADR 0015 D6).
 	return fail('x')
@@ -730,10 +740,13 @@ func seccompKeys() byte {
 		n      uint16
 		filter *sockFilter
 	}{uint16(len(prog)), &prog[0]} //nolint:gosec // G115: a program of at most 13 instructions.
+	// The pointer goes straight to the system call (obligation (in)): through
+	// a Go function, a moved stack could hand the kernel a stale address.
 	//nolint:gosec // G103: PR_SET_SECCOMP takes a pointer to its program.
-	if err := prctl(prSetSeccomp, seccompModeFilter, uintptr(unsafe.Pointer(&fprog)), 0); err != nil {
+	if _, _, e := syscall.RawSyscall6(syscall.SYS_PRCTL, prSetSeccomp, seccompModeFilter, uintptr(unsafe.Pointer(&fprog)), 0, 0, 0); e != 0 {
 		return 'z'
 	}
+	runtime.KeepAlive(&fprog)
 	runtime.KeepAlive(prog)
 	// The check: KEYCTL_GET_KEYRING_ID of the session keyring is refused.
 	const keyctlGetKeyringID = 0

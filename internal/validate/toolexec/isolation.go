@@ -68,10 +68,12 @@ type helperConfig struct {
 // testHooks weaken the helper in a test of this package only: NoLandlock
 // leaves out the Landlock layer, so that the namespaces and mounts are proven
 // on their own (D7 is a layer, never a substitute); FailProcSubset acts as a
-// kernel that refuses the subset=pid option of /proc.
+// kernel that refuses the subset=pid option of /proc; PanicAfterReady makes
+// the helper die between its ready byte and the exec (obligation (hz)).
 type testHooks struct {
-	NoLandlock     bool `json:"no_landlock"`
-	FailProcSubset bool `json:"fail_proc_subset"`
+	NoLandlock      bool `json:"no_landlock"`
+	FailProcSubset  bool `json:"fail_proc_subset"`
+	PanicAfterReady bool `json:"panic_after_ready"`
 }
 
 // testHooksKey carries testHooks in the context of Run.
