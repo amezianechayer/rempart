@@ -1,6 +1,6 @@
 # 0017. Proof-Carrying Infrastructure : vérification formelle, attestation, autorisation et exécuteur de confiance (MVP M3P)
 
-- Statut : proposé
+- Statut : **accepté** le 2026-12-02 par l'humain (« Accepté, toutes recos ») : recommandations de Q1 à Q12 retenues. Q13 (déploiement réel en sandbox AWS dès M3P) laissée au choix de l'agent (« Celle que tu vois le meilleur choix ») : tâche P5b ajoutée, voir Q13.
 - Date : 2026-12-02
 - Jalon : M3P, tâche P0 `pci-intake`, phase C (aucun code). Étape humaine **H-0017** : acceptation avant la phase tests de P1. Mise en oeuvre par tâche :
   - P1 `smt-toolchain` : D5, D18 (règles du Trust Core) ;
@@ -833,6 +833,7 @@ Conventions : « Outils » exige `make -f Makefile iac-tools` et `REMPART_IAC_CA
 9. **Q9. Formes `direct` et `transitive` de `no_reach`.** Les deux sont livrées ; laquelle sert de défaut aux gabarits d'invariants du tenant ? **Recommandation : `direct` pour les bases de données** (une exposition transitive suppose des pivots, toujours une hypothèse, ADR 0010 D1), `transitive` proposé en option affichée comme plus strict.
 10. **Q10. Suite `evals/verify`.** Accepter qu'elle entre en P6 avec une baseline écrite par l'humain (H3-verify) ? **Recommandation : oui.**
 11. **Q11. CI.** Livrer l'étape `rempart verify --plan` comme proposition (0016 ; 0015 est la proposition de mise à jour des instructions du projet), appliquée par l'humain, en échec sur tout code non nul ? **Recommandation : oui**, après les propositions 0012 et 0014 (outils et isolation en CI), sans lesquelles l'étape échouerait fermé.
+13. **Q13. Déploiement réel en sandbox dès M3P.** Ajouter une tâche **P5b** après P6 : le même exécuteur que P5, avec un vrai `tofu apply` du fichier de plan sauvegardé, dans un compte AWS de sandbox dédié (région `eu-west-3`, alertes de budget), déclenché par `make sandbox-apply` depuis le poste de l'humain, avec son approbation et une identité d'écriture temporaire obtenue sous MFA. Le plan de contrôle ne détient aucun identifiant d'écriture. **Décision : oui** (choix délégué à l'agent par l'humain le 2026-12-02). Conception détaillée par amendement de D15 au début de P5b, revue de sécurité renforcée ; aucune exécution sans accord explicite de l'humain au moment de l'apply.
 12. **Q12. Concordance avec Rego.** Accepter que le fait `internet` d'`IaCInput` reste un contrôle de motif (« source large »), relié à la définition formelle par un test d'inclusion à sens unique, plutôt que remplacé par l'exposition formelle ? **Recommandation : oui** ; tout futur contrôle Rego d'exposition sur un plan lira un fait calculé par `LowerNetwork` puis `reach`.
 
 ## Tâches ordonnées (chacune un cycle tests puis impl)
