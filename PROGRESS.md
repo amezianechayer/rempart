@@ -2,6 +2,22 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycles 4 à 6 et critères (Claude Code)
+
+- **Livré** : grammaire SMT à portées et valeurs par `check-sat` ; encodage SMT de `reach` et corpus partagé ; concordance (212 modèles) ; moteur, statuts, contre-exemples ; scénarios 01, 02, 14 ; documents du modèle et de ses limites. P7 retirée et méthode allégée, par décision humaine.
+- **Critères de P2 (part P2a)** :
+
+  | Critère | Résultat |
+  |---|---|
+  | 1 (tests unitaires) | 13 (14e en P2b) |
+  | 2 (intégration, vrai Z3) | 6 (6 autres en P2b) |
+  | 3 (fuzz 60 s) | rc=0 |
+  | 4 (`policy`, `reach`, `opa-test`) | rc=0, 222/222 |
+  | 5 (sources de `reach` inchangées) | rc=0 |
+  | 6 (schéma des invariants) | `true` |
+  | 7 (aucune dépendance LLM) | 0 |
+  | 8 (`verify-quick`) | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 5b, P7 retirée (Claude Code)
 
 - **Livré** : concordance SMT et `reach` vérifiée ; P7 retirée de M3P par décision humaine.
