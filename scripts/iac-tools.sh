@@ -85,7 +85,9 @@ REPOS = {
     "tflint-ruleset-aws": "terraform-linters/tflint-ruleset-aws",
     "tflint-ruleset-azurerm": "terraform-linters/tflint-ruleset-azurerm",
     "trivy": "aquasecurity/trivy",
+    "z3": "Z3Prover/z3",
 }
+Z3_MEMBER = re.compile(r"z3-([0-9]+\.[0-9]+\.[0-9]+)-x64-glibc-2\.[0-9]{2}/bin/z3")
 LOCK_KEYS = {"checkov", "date", "hosts", "lock_version", "min_age_days", "platform", "providers", "tools"}
 CHECKOV_KEYS = {"exception", "minors", "published", "resolved", "version", "wheels"}
 WHEEL_KEYS = {"file", "minors", "name", "published", "sha256", "url", "version"}
@@ -97,7 +99,7 @@ MANYLINUX = re.compile(r"manylinux_2_([0-9]{1,3})_x86_64")
 CPTAG = re.compile(r"cp3([0-9]{1,2})")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 MAX_GLIBC = 28
-TOOL_KEYS = {"archive", "binary", "binary_sha256", "kind", "name", "published", "sha256", "signature", "url", "version"}
+TOOL_KEYS = {"archive", "binary", "binary_sha256", "kind", "member", "name", "published", "sha256", "signature", "tag", "url", "version"}
 PROVIDER_KEYS = {"h1", "published", "sha256", "signature", "source", "url", "version"}
 
 def refuse(what):
@@ -122,7 +124,7 @@ def url_ok(raw, hosts):
 def check_lock(lock):
     if not isinstance(lock, dict) or set(lock) != LOCK_KEYS:
         refuse("clés")
-    if type(lock["lock_version"]) is not int or lock["lock_version"] != 2 or lock["platform"] != "linux_amd64":
+    if type(lock["lock_version"]) is not int or lock["lock_version"] != 3 or lock["platform"] != "linux_amd64":
         refuse("version ou plateforme")
     hosts = lock["hosts"]
     if not isinstance(hosts, list) or not all(isinstance(h, str) and h in HOSTS for h in hosts):
@@ -147,7 +149,16 @@ def check_lock(lock):
             refuse("plugin_source")
         if not full(SEMVER, version):
             refuse("version d'outil")
-        prefix = "https://github.com/%s/releases/download/v%s/" % (REPOS[name], version)
+        tag = ("z3-" if name == "z3" else "v") + version
+        if t["tag"] != tag:
+            refuse("étiquette d'outil")
+        if name == "z3":
+            m = Z3_MEMBER.fullmatch(t["member"]) if isinstance(t["member"], str) else None
+            if m is None or m.group(1) != version or t["binary"] != "z3":
+                refuse("membre d'outil")
+        elif t["member"] != t["binary"]:
+            refuse("membre d'outil")
+        prefix = "https://github.com/%s/releases/download/%s/" % (REPOS[name], tag)
         if not url_ok(t["url"], hosts) or not t["url"].startswith(prefix) or not full(FILE, t["url"][len(prefix):]):
             refuse("URL d'outil")
         if not full(SHA256, t["sha256"]) or not full(SHA256, t["binary_sha256"]):
@@ -405,7 +416,7 @@ def install_tool(t):
     dest = tool_path(t)
     if regular(dest) and sha256(dest) == t["binary_sha256"]:
         return
-    data = extract(download(t["url"], t["sha256"]), t["archive"], t["binary"])
+    data = extract(download(t["url"], t["sha256"]), t["archive"], t["member"])
     if hashlib.sha256(data).hexdigest() != t["binary_sha256"]:
         fail("somme fausse pour le binaire " + t["name"] + " : refus")
     put(dest, lambda f: f.write(data), 0o500)

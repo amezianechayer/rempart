@@ -56,6 +56,8 @@ type lockTool struct {
 	URL          string        `json:"url"`
 	SHA256       string        `json:"sha256"`
 	Archive      string        `json:"archive"`
+	Tag          string        `json:"tag"`    // release tag (ADR 0017 D5): v<version>, z3-<version> for z3
+	Member       string        `json:"member"` // path of the binary in the archive
 	Binary       string        `json:"binary"`
 	BinarySHA256 string        `json:"binary_sha256"`
 	Signature    lockSignature `json:"signature"`
@@ -101,6 +103,7 @@ var (
 		"tflint-ruleset-aws":     "terraform-linters/tflint-ruleset-aws",
 		"tflint-ruleset-azurerm": "terraform-linters/tflint-ruleset-azurerm",
 		"trivy":                  "aquasecurity/trivy",
+		"z3":                     "Z3Prover/z3",
 	}
 )
 
@@ -134,7 +137,11 @@ func (tc *Toolchain) Info() *vdomain.ToolchainInfo {
 // closedTools and closedProviders are the closed set of the lock
 // (obligation (ir)): no less, no more.
 var (
-	closedTools     = []string{"tflint", "tflint-ruleset-aws", "tflint-ruleset-azurerm", "tofu", "trivy"}
+	closedTools = []string{"tflint", "tflint-ruleset-aws", "tflint-ruleset-azurerm", "tofu", "trivy", "z3"}
+	// unsignedTools publish no signature: admitted with a note, their sums
+	// checked by a human (ADR 0017 D5 and Q5, H-tools-lock).
+	unsignedTools   = []string{"z3"}
+	z3MemberRe      = regexp.MustCompile(`^z3-([0-9]+\.[0-9]+\.[0-9]+)-x64-glibc-2\.[0-9]{2}/bin/z3$`)
 	closedProviders = []string{"registry.opentofu.org/hashicorp/aws", "registry.opentofu.org/hashicorp/azurerm", "registry.opentofu.org/hashicorp/helm"}
 )
 
@@ -148,7 +155,7 @@ func parseLock(lock []byte) (lockFile, error) {
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return lockFile{}, toolchainErr("data after the lock")
 	}
-	if lf.LockVersion != 2 || lf.Platform != "linux_amd64" {
+	if lf.LockVersion != 3 || lf.Platform != "linux_amd64" {
 		return lockFile{}, toolchainErr("lock version or platform")
 	}
 	for _, h := range lf.Hosts {
@@ -172,8 +179,14 @@ func parseLock(lock []byte) (lockFile, error) {
 			return lockFile{}, toolchainErr("plugin source")
 		case !semverRe.MatchString(t.Version) || !httpsOn(t.URL):
 			return lockFile{}, toolchainErr("tool version or url")
-		case toolRepos[t.Name] == "" || !releaseAsset(t.URL, toolRepos[t.Name], t.Version):
+		case t.Tag != toolTag(t.Name, t.Version):
+			return lockFile{}, toolchainErr("tool tag")
+		case toolRepos[t.Name] == "" || !releaseAsset(t.URL, toolRepos[t.Name], t.Tag):
 			return lockFile{}, toolchainErr("tool repository")
+		case !memberOK(t):
+			return lockFile{}, toolchainErr("tool member")
+		case !signatureOK(t):
+			return lockFile{}, toolchainErr("tool signature")
 		case !sha256Re.MatchString(t.SHA256) || !sha256Re.MatchString(t.BinarySHA256):
 			return lockFile{}, toolchainErr("tool hash")
 		case t.Archive != "zip" && t.Archive != "tar.gz":
@@ -204,10 +217,44 @@ func parseLock(lock []byte) (lockFile, error) {
 }
 
 // releaseAsset reports whether raw is exactly a release asset of repo at
-// version: https://github.com/<repo>/releases/download/v<version>/<file>.
-func releaseAsset(raw, repo, version string) bool {
-	asset, ok := strings.CutPrefix(raw, "https://github.com/"+repo+"/releases/download/v"+version+"/")
+// tag: https://github.com/<repo>/releases/download/<tag>/<file>.
+func releaseAsset(raw, repo, tag string) bool {
+	asset, ok := strings.CutPrefix(raw, "https://github.com/"+repo+"/releases/download/"+tag+"/")
 	return ok && assetRe.MatchString(asset)
+}
+
+// toolTag is the release tag of a tool: v<version>, z3-<version> for z3.
+func toolTag(name, version string) string {
+	if name == "z3" {
+		return "z3-" + version
+	}
+	return "v" + version
+}
+
+// memberOK: the member is the binary itself, or for z3 the binary of its x64
+// glibc directory at the version of the lock; never a path out of the
+// archive.
+func memberOK(t lockTool) bool {
+	if t.Name == "z3" {
+		m := z3MemberRe.FindStringSubmatch(t.Member)
+		return m != nil && m[1] == t.Version && t.Binary == "z3"
+	}
+	return t.Member == t.Binary
+}
+
+// signatureOK: gpg with a key, cosign keyless with an identity and the GitHub
+// issuer, or none for an unsigned tool with a note naming its license.
+func signatureOK(t lockTool) bool {
+	s := t.Signature
+	switch s.Kind {
+	case "gpg":
+		return s.Key != "" && s.Identity == "" && s.Issuer == ""
+	case "cosign-keyless":
+		return s.Key == "" && s.Identity != "" && s.Issuer == "https://token.actions.githubusercontent.com"
+	case "none":
+		return slices.Contains(unsignedTools, t.Name) && s.Key == "" && s.Identity == "" && s.Issuer == "" && strings.Contains(s.Note, "MIT")
+	}
+	return false
 }
 
 func providerZip(typ, version string) string {
@@ -327,6 +374,56 @@ func hash1Zip(p string) (string, error) {
 		_, _ = fmt.Fprintf(summary, "%x  %s\n", h.Sum(nil), n)
 	}
 	return "h1:" + base64.StdEncoding.EncodeToString(summary.Sum(nil)), nil
+}
+
+// LoadTools checks the whole lock (closed form) but copies and checks only the
+// named tools (ADR 0017 D5): no mirror, plugin, wheel nor configuration. The
+// verifier and the runner load z3 (and tofu) this way. Close removes the
+// private copies.
+func LoadTools(lock []byte, cacheDir string, names ...string) (*Toolchain, error) {
+	if len(names) == 0 {
+		return nil, toolchainErr("no tool named")
+	}
+	if !filepath.IsAbs(cacheDir) {
+		return nil, toolchainErr("cache directory is not absolute")
+	}
+	if info, err := os.Stat(cacheDir); err != nil || !info.IsDir() || !ownedPrivate(info) {
+		return nil, toolchainErr("cache directory missing, owned by another user or writable by others")
+	}
+	lf, err := parseLock(lock)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]lockTool{}
+	for _, t := range lf.Tools {
+		if t.Kind == "tool" {
+			byName[t.Name] = t
+		}
+	}
+	for _, n := range names {
+		if _, ok := byName[n]; !ok {
+			return nil, toolchainErr("tool not in the lock")
+		}
+	}
+	dir, err := toolexec.NewPrivateDir()
+	if err != nil {
+		return nil, fmt.Errorf("validate: private directory: %w", err)
+	}
+	sum := sha256.Sum256(lock)
+	tc := &Toolchain{tools: map[string]toolexec.Tool{}, providers: map[string]lockProvider{}, private: dir.Path(), dir: dir, lockSHA256: hex.EncodeToString(sum[:])}
+	for _, n := range names {
+		if _, done := tc.tools[n]; done {
+			continue
+		}
+		t := byName[n]
+		dst := filepath.Join(tc.private, "bin", t.Name)
+		if err := copyChecked(filepath.Join(cacheDir, cacheTools, t.Name, t.Version, t.Binary), dst, t.BinarySHA256, 0o500); err != nil {
+			_ = tc.Close()
+			return nil, err
+		}
+		tc.tools[t.Name] = toolexec.Tool{Name: t.Name, Version: t.Version, Path: dst, SHA256: t.BinarySHA256}
+	}
+	return tc, nil
 }
 
 // LoadToolchain checks the lock (closed form) and, in cacheDir laid out by

@@ -2,6 +2,22 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P1 étape 1, verrou version 3 et Z3 5.4.1 (Claude Code)
+
+- **ADR 0017 accepté** (toutes recommandations, P5b ajoutée).
+- **Z3 5.4.1** :
+  - asset `z3-5.4.1-x64-glibc-2.39.zip` ;
+  - aucune signature publiée ;
+  - dépendances : libc et libstdc++ seulement ;
+  - licence MIT.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `make -f Makefile verify-quick` | rc=0 |
+  | `bash scripts/iac-tools.sh install` puis `verify` | rc=0 (6 outils, 3 providers, 112 roues) |
+  | Intégration `internal/validate` et `cmd/rempart` | `ok` |
+
 ## 2026-12-02 : correctif du constat haut de la revue de (jd), (jf) et (jj) (Claude Code)
 
 - **Correctif** :

@@ -150,6 +150,24 @@ func newFixture(t *testing.T) fixture {
 			},
 		},
 	}
+	// Lock version 3 (ADR 0017 D5): a tag and a member per tool, z3 in the
+	// closed set, unsigned with a note, in the cache like any tool.
+	z3 := []byte("#!/bin/sh\necho z3\n")
+	write("tools/z3/5.4.1/z3", z3)
+	tls, _ := lock["tools"].([]any)
+	for _, x := range tls {
+		m, _ := x.(map[string]any)
+		v, _ := m["version"].(string)
+		m["tag"], m["member"] = "v"+v, m["binary"]
+	}
+	lock["tools"] = append(tls, map[string]any{
+		"name": "z3", "kind": "tool", "version": "5.4.1", "published": "2026-11-10",
+		"url":    "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip",
+		"sha256": strings.Repeat("5", 64), "archive": "zip", "tag": "z3-5.4.1", "member": "z3-5.4.1-x64-glibc-2.39/bin/z3",
+		"binary": "z3", "binary_sha256": hexSum(z3),
+		"signature": map[string]any{"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-12-02", "note": "No signature published; MIT license; sums checked by a human"},
+	})
+	lock["lock_version"] = 3
 	// ADR 0016: each wheel of the checkov section is a synthetic wheel in
 	// the cache, at wheels/<file>, with its sum in the lock; the interpreter
 	// is the one of a fake system root.
@@ -371,6 +389,16 @@ func TestLoadToolchain(t *testing.T) {
 	set := func(key string, v any) func(t *testing.T, f fixture) {
 		return func(_ *testing.T, f fixture) { tool0(f)[key] = v }
 	}
+	setTool := func(name, key string, v any) func(t *testing.T, f fixture) {
+		return func(_ *testing.T, f fixture) {
+			tools, _ := f.lock["tools"].([]any)
+			for _, x := range tools {
+				if m, _ := x.(map[string]any); m["name"] == name {
+					m[key] = v
+				}
+			}
+		}
+	}
 	setProvider := func(key string, v any) func(t *testing.T, f fixture) {
 		return func(_ *testing.T, f fixture) { provider0(f)[key] = v }
 	}
@@ -428,7 +456,15 @@ func TestLoadToolchain(t *testing.T) {
 		"tool_url_double_slash": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2//tofu_1.13.2_linux_amd64.zip"),
 		"tool_url_subdirectory": set("url", "https://github.com/opentofu/opentofu/releases/download/v1.13.2/sub/tofu_1.13.2_linux_amd64.zip"),
 		"tool_unknown_name":     set("name", "evil"),
-		"lock_version_1":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 1 },
+		"lock_version_2":        func(_ *testing.T, f fixture) { f.lock["lock_version"] = 2 },
+		// ADR 0017 D5: tag, member, unsigned release for z3 only.
+		"tool_tag_other":      set("tag", "v9.9.9"),
+		"tool_member_other":   set("member", "../tofu"),
+		"unsigned_outside_z3": set("signature", map[string]any{"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-12-02", "note": "MIT"}),
+		"z3_tag_v":            setTool("z3", "tag", "v5.4.1"),
+		"z3_member_traversal": setTool("z3", "member", "z3-5.4.1-x64-glibc-2.39/bin/../../../z3"),
+		"z3_unsigned_no_note": setTool("z3", "signature", map[string]any{"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-12-02", "note": ""}),
+		"z3_other_repository": setTool("z3", "url", "https://github.com/evil/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip"),
 		// Obligation (ir): the closed set of tools and providers, nothing less.
 		"tool_set_incomplete": func(_ *testing.T, f fixture) {
 			tools, _ := f.lock["tools"].([]any)

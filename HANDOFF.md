@@ -7,7 +7,7 @@
 - Date : 2026-12-02. Auteur : Claude Code.
 - Branche : `main-6cpq6q`. Dernier commit de travail : le correctif du constat haut de (jd), (jf) et (jj) (`git log -1`).
 - Jalon courant : **M3P** (MVP Proof-Carrying Infrastructure), tâche **P0 `pci-intake`** (audit, recherche, ADR, roadmap, aucun code).
-- Phase TDD : `free` (`python3 .claude/bin/rempart-state show`).
+- Phase TDD : `impl` (étape 1 de P1 terminée) ; repasser en `tests` pour l'étape 2 (`python3 .claude/bin/rempart-state show`).
 - `make -f Makefile verify-quick` : vert (rc=0, environ 40 s).
 
 ## Où on en est
@@ -39,7 +39,13 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 ## Prochaine tâche (après H-0017)
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
-2. **M3P P1 `smt-toolchain`** : ADR 0017, section « Vérifications exécutables par tâche », P1, et « Tâches ordonnées », points 1 à 4. Z3 entre dans le verrou d'outils (`lock_version` 3) et `internal/verify/smt`. Vérifier d'abord la dernière version stable de Z3 sur `https://github.com/Z3Prover/z3/releases` : les sources consultées se contredisent.
+2. **M3P P1 `smt-toolchain`, en cours.** ADR 0017 accepté le 2026-12-02 (toutes recommandations, P5b ajoutée).
+   - **Étape 1, faite** : verrou en version 3 avec Z3 5.4.1, `LoadTools`, `TestSolverPinned`.
+   - **Étapes 2 à 4, à faire** :
+     - 2 : `internal/verify/smt` (`TestScriptDeterministic`, `TestScriptRefusesForeignSymbols`, `TestParseOutcomeStrict`, `TestOutcomeNeverVerifiedByDefault`) ;
+     - 3 : adaptateur `internal/verify/adapters/z3` contre le faux outil (`TestZ3Adapter*`) ;
+     - 4 : Z3 réel (`TestZ3Real*`), règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.
+   - Critères : section « Vérifications exécutables par tâche », P1, de l'ADR 0017. Revue de sécurité et acceptation à la fin de P1.
 3. Puis P2 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
 
 ## Travaux suspendus (ne pas reprendre avant la fin de M3P)

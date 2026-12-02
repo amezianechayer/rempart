@@ -57,6 +57,7 @@ var lockToolRepos = map[string]string{
 	"tflint-ruleset-aws":     "terraform-linters/tflint-ruleset-aws",
 	"tflint-ruleset-azurerm": "terraform-linters/tflint-ruleset-azurerm",
 	"trivy":                  "aquasecurity/trivy",
+	"z3":                     "Z3Prover/z3",
 }
 
 func keysOf(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
@@ -81,8 +82,8 @@ func checkIaCLock(src []byte, today time.Time) []string {
 		problems.addf("lock keys %q, want exactly checkov date hosts lock_version min_age_days platform providers tools", k)
 		return problems
 	}
-	if lock["lock_version"] != json.Number("2") || lock["platform"] != "linux_amd64" {
-		problems.addf("lock_version %v platform %v, want 2 and linux_amd64", lock["lock_version"], lock["platform"])
+	if lock["lock_version"] != json.Number("3") || lock["platform"] != "linux_amd64" {
+		problems.addf("lock_version %v platform %v, want 3 and linux_amd64", lock["lock_version"], lock["platform"])
 	}
 	date, _ := lock["date"].(string)
 	lockDay, err := time.Parse(time.DateOnly, date)
@@ -145,8 +146,15 @@ func checkIaCLock(src []byte, today time.Time) []string {
 			if key != "" || !lockIdentityRe.MatchString(identity) || issuer != "https://token.actions.githubusercontent.com" || wantKey != "" {
 				problems.addf("%s: cosign signature identity %q, issuer %q, key %q", what, identity, issuer, key)
 			}
+		case "none":
+			// ADR 0017 D5 and Q5: Z3 publishes no signature; its sums are
+			// checked by a human (H-tools-lock) and its note names the license.
+			note, _ := sig["note"].(string)
+			if what != "tool z3" || key != "" || identity != "" || issuer != "" || !strings.Contains(note, "MIT") {
+				problems.addf("%s: unsigned release admitted for z3 only, with a note naming its MIT license", what)
+			}
 		default:
-			problems.addf("%s: signature kind %v, want gpg or cosign-keyless", what, sig["kind"])
+			problems.addf("%s: signature kind %v, want gpg, cosign-keyless or none (z3)", what, sig["kind"])
 		}
 	}
 
@@ -160,7 +168,7 @@ func checkIaCLock(src []byte, today time.Time) []string {
 			problems.addf("tools[%d]: name %q invalid or repeated", i, name)
 		}
 		seen[name] = true
-		want := []string{"archive", "binary", "binary_sha256", "kind", "name", "published", "sha256", "signature", "url", "version"}
+		want := []string{"archive", "binary", "binary_sha256", "kind", "member", "name", "published", "sha256", "signature", "tag", "url", "version"}
 		if tl["kind"] == "tflint-plugin" {
 			want = append(want, "plugin_source")
 			slices.Sort(want)
@@ -181,12 +189,28 @@ func checkIaCLock(src []byte, today time.Time) []string {
 		if name == "trivy" && slices.Contains(compromisedTrivy, version) {
 			problems.addf("%s: version %s is a compromised release (GHSA-69fq-xp46-6x23)", what, version)
 		}
+		// ADR 0017 D5: the release tag is v<version>, z3-<version> for z3.
+		tag, _ := tl["tag"].(string)
+		wantTag := "v" + version
+		if name == "z3" {
+			wantTag = "z3-" + version
+		}
+		if tag != wantTag {
+			problems.addf("%s: tag %q, want %q", what, tag, wantTag)
+		}
+		// The member is the binary itself, or for z3 the binary of its
+		// x64 glibc directory: never a path out of the archive.
+		member, _ := tl["member"].(string)
+		bin, _ := tl["binary"].(string)
+		if (name != "z3" && member != bin) || (name == "z3" && !regexp.MustCompile(`^z3-`+regexp.QuoteMeta(version)+`-x64-glibc-2\.[0-9]{2}/bin/z3$`).MatchString(member)) {
+			problems.addf("%s: member %q", what, member)
+		}
 		if p := httpsOn(what, tl["url"]); p != "" {
-			if !strings.Contains(p, "/v"+version+"/") {
-				problems.addf("%s: url path %q does not name v%s", what, p, version)
+			if !strings.Contains(p, "/"+tag+"/") {
+				problems.addf("%s: url path %q does not name %s", what, p, tag)
 			}
 			repo, ok := lockToolRepos[name]
-			asset, isAsset := strings.CutPrefix(p, "/"+repo+"/releases/download/v"+version+"/")
+			asset, isAsset := strings.CutPrefix(p, "/"+repo+"/releases/download/"+tag+"/")
 			if !ok || !isAsset || !lockAssetRe.MatchString(asset) || strings.Contains(asString(tl["url"]), "%") {
 				problems.addf("%s: url path %q is not exactly a release asset of the frozen repository %q (obligation (hl))", what, p, repo)
 			}
@@ -205,7 +229,7 @@ func checkIaCLock(src []byte, today time.Time) []string {
 		published(what, tl["published"])
 		signature(what, tl["signature"], "")
 	}
-	for _, need := range []string{"tofu", "tflint", "tflint-ruleset-aws", "tflint-ruleset-azurerm", "trivy"} {
+	for _, need := range []string{"tofu", "tflint", "tflint-ruleset-aws", "tflint-ruleset-azurerm", "trivy", "z3"} {
 		if !seen[need] {
 			problems.addf("tool %s missing from the lock", need)
 		}
@@ -435,7 +459,7 @@ func checkCheckovSection(problems *problemList, v any, lockDay time.Time, minAge
 
 // validIaCLock is a synthetic lock in the closed form (negative controls).
 const validIaCLock = `{
-  "lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+  "lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
   "hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"],
   "checkov": {"version": "3.4.5", "published": "2026-11-12", "resolved": "2026-11-26", "minors": ["3.11", "3.12"], "exception": "",
     "wheels": [
@@ -458,29 +482,34 @@ const validIaCLock = `{
   "tools": [
     {"name": "tofu", "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
      "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
-     "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "archive": "zip", "binary": "tofu",
+     "sha256": "1111111111111111111111111111111111111111111111111111111111111111", "archive": "zip", "tag": "v1.13.2", "member": "tofu", "binary": "tofu",
      "binary_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
      "signature": {"kind": "gpg", "key": "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80", "identity": "", "issuer": "", "checked": "2026-11-26", "note": ""}},
     {"name": "tflint", "kind": "tool", "version": "0.66.0", "published": "2026-11-08",
      "url": "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip",
-     "sha256": "3333333333333333333333333333333333333333333333333333333333333333", "archive": "zip", "binary": "tflint",
+     "sha256": "3333333333333333333333333333333333333333333333333333333333333333", "archive": "zip", "tag": "v0.66.0", "member": "tflint", "binary": "tflint",
      "binary_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
      "signature": {"kind": "cosign-keyless", "key": "", "identity": "https://github.com/terraform-linters/tflint/.github/workflows/release.yml@refs/tags/v0.66.0", "issuer": "https://token.actions.githubusercontent.com", "checked": "2026-11-26", "note": ""}},
     {"name": "tflint-ruleset-aws", "kind": "tflint-plugin", "plugin_source": "github.com/terraform-linters/tflint-ruleset-aws", "version": "0.50.0", "published": "2026-10-23",
      "url": "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_amd64.zip",
-     "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "archive": "zip", "binary": "tflint-ruleset-aws",
+     "sha256": "5555555555555555555555555555555555555555555555555555555555555555", "archive": "zip", "tag": "v0.50.0", "member": "tflint-ruleset-aws", "binary": "tflint-ruleset-aws",
      "binary_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
      "signature": {"kind": "gpg", "key": "2DA7A4B11347B217385231D1131A2054C7B3FB65", "identity": "", "issuer": "", "checked": "2026-11-26", "note": ""}},
     {"name": "tflint-ruleset-azurerm", "kind": "tflint-plugin", "plugin_source": "github.com/terraform-linters/tflint-ruleset-azurerm", "version": "0.33.0", "published": "2026-10-25",
      "url": "https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_amd64.zip",
-     "sha256": "7777777777777777777777777777777777777777777777777777777777777777", "archive": "zip", "binary": "tflint-ruleset-azurerm",
+     "sha256": "7777777777777777777777777777777777777777777777777777777777777777", "archive": "zip", "tag": "v0.33.0", "member": "tflint-ruleset-azurerm", "binary": "tflint-ruleset-azurerm",
      "binary_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
      "signature": {"kind": "gpg", "key": "2DA7A4B11347B217385231D1131A2054C7B3FB65", "identity": "", "issuer": "", "checked": "2026-11-26", "note": ""}},
     {"name": "trivy", "kind": "tool", "version": "0.76.1", "published": "2026-10-21",
      "url": "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_Linux-64bit.tar.gz",
-     "sha256": "9999999999999999999999999999999999999999999999999999999999999999", "archive": "tar.gz", "binary": "trivy",
+     "sha256": "9999999999999999999999999999999999999999999999999999999999999999", "archive": "tar.gz", "tag": "v0.76.1", "member": "trivy", "binary": "trivy",
      "binary_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-     "signature": {"kind": "cosign-keyless", "key": "", "identity": "https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.76.1", "issuer": "https://token.actions.githubusercontent.com", "checked": "2026-11-26", "note": ""}}
+     "signature": {"kind": "cosign-keyless", "key": "", "identity": "https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.76.1", "issuer": "https://token.actions.githubusercontent.com", "checked": "2026-11-26", "note": ""}},
+    {"name": "z3", "kind": "tool", "version": "5.4.1", "published": "2026-11-10",
+     "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip",
+     "sha256": "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85", "archive": "zip", "tag": "z3-5.4.1", "member": "z3-5.4.1-x64-glibc-2.39/bin/z3", "binary": "z3",
+     "binary_sha256": "2bb3e9e79cf9e256ac703f5c7cfb5e68958bdb74a372275ecd59828446f4a59e",
+     "signature": {"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-12-02", "note": "No signature published by Z3Prover; MIT license; sums checked by a human (H-tools-lock)"}}
   ],
   "providers": [
     {"source": "registry.opentofu.org/hashicorp/aws", "version": "6.72.0", "published": "2026-11-04",
@@ -520,7 +549,18 @@ func TestIaCToolsLockPinned(t *testing.T) {
 		{"http_url", `https://github.com/opentofu`, `http://github.com/opentofu`, "want https on a listed host"},
 		{"other_host", `https://github.com/aquasecurity/trivy/releases`, `https://evil.example/aquasecurity/trivy/releases`, "want https on a listed host"},
 		{"host_added", `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"]`, `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org", "evil.example"]`, "outside the closed list"},
-		{"lock_version_1", `"lock_version": 2`, `"lock_version": 1`, "want 2 and linux_amd64"},
+		{"lock_version_2", `"lock_version": 3`, `"lock_version": 2`, "want 3 and linux_amd64"},
+		// ADR 0017 D5: z3 in the closed set, its tag, its member, its unsigned
+		// release admitted with a note naming its license.
+		{"z3_missing", `"name": "z3"`, `"name": "z3x"`, "tool z3 missing"},
+		{"z3_signature_without_note", `"note": "No signature published by Z3Prover; MIT license; sums checked by a human (H-tools-lock)"`, `"note": ""`, "unsigned"},
+		{"unsigned_outside_z3", `"signature": {"kind": "gpg", "key": "E3E6E43D84CB852EADB0051D0C0AF313E5FD9F80", "identity": "", "issuer": "", "checked": "2026-11-26", "note": ""}},
+    {"name": "tflint"`, `"signature": {"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-11-26", "note": "MIT"}},
+    {"name": "tflint"`, "unsigned"},
+		{"z3_tag_other", `"tag": "z3-5.4.1"`, `"tag": "v5.4.1"`, "tag"},
+		{"tool_tag_other", `"tag": "v1.13.2"`, `"tag": "v1.13.3"`, "tag"},
+		{"z3_member_traversal", `"member": "z3-5.4.1-x64-glibc-2.39/bin/z3"`, `"member": "../z3"`, "member"},
+		{"tool_member_other", `"member": "tofu"`, `"member": "tofu2"`, "member"},
 		{"checkov_missing", `"checkov": {"version"`, `"checkov-x": {"version"`, "lock keys"},
 		{"checkov_host_missing", `"hosts": ["github.com", "releases.hashicorp.com", "files.pythonhosted.org"]`, `"hosts": ["github.com", "releases.hashicorp.com"]`, "files.pythonhosted.org missing"},
 		{"checkov_too_recent", `"published": "2024-12-04"`, `"published": "2026-11-20"`, "less than 14 days before the resolution"},
@@ -725,7 +765,7 @@ func TestIaCToolsScriptRefusesTraversal(t *testing.T) {
 		return map[string]any{
 			"name": "tofu", "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
 			"url":     "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
-			"archive": "zip", "binary": "tofu", "signature": iacSignature(),
+			"archive": "zip", "tag": "v1.13.2", "member": "tofu", "binary": "tofu", "signature": iacSignature(),
 		}
 	}
 	plugin := func() map[string]any {
@@ -733,7 +773,7 @@ func TestIaCToolsScriptRefusesTraversal(t *testing.T) {
 			"name": "tflint-ruleset-aws", "kind": "tflint-plugin", "plugin_source": "github.com/terraform-linters/tflint-ruleset-aws",
 			"version": "0.50.0", "published": "2026-10-23",
 			"url":     "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_amd64.zip",
-			"archive": "zip", "binary": "tflint-ruleset-aws", "signature": iacSignature(),
+			"archive": "zip", "tag": "v0.50.0", "member": "tflint-ruleset-aws", "binary": "tflint-ruleset-aws", "signature": iacSignature(),
 		}
 	}
 	provider := func() map[string]any {
@@ -766,7 +806,7 @@ func TestIaCToolsScriptRefusesTraversal(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			lock := map[string]any{
-				"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+				"lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
 				"hosts": iacHosts(), "tools": []any{}, "providers": []any{}, "checkov": iacCheckov(),
 			}
 			var entry map[string]any
@@ -820,10 +860,10 @@ func TestIaCToolsScriptPlantedLink(t *testing.T) {
 	tool := map[string]any{
 		"name": "tofu", "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
 		"url":    "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
-		"sha256": iacSum(archive), "archive": "zip", "binary": "tofu", "binary_sha256": iacSum([]byte("binary")), "signature": iacSignature(),
+		"sha256": iacSum(archive), "archive": "zip", "tag": "v1.13.2", "member": "tofu", "binary": "tofu", "binary_sha256": iacSum([]byte("binary")), "signature": iacSignature(),
 	}
 	lock := map[string]any{
-		"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+		"lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
 		"hosts": iacHosts(), "tools": []any{tool}, "providers": []any{}, "checkov": iacCheckov(),
 	}
 	outside := t.TempDir()
@@ -853,7 +893,7 @@ func TestIaCToolsScriptVerifyMirror(t *testing.T) {
 	const zipRel = "mirror/registry.opentofu.org/hashicorp/aws/terraform-provider-aws_6.72.0_linux_amd64.zip"
 	lockWith := func(h1 string) map[string]any {
 		return map[string]any{
-			"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+			"lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
 			"hosts": iacHosts(), "tools": []any{}, "checkov": iacCheckov(),
 			"providers": []any{map[string]any{
 				"source": "registry.opentofu.org/hashicorp/aws", "version": "6.72.0", "published": "2026-11-04",
@@ -897,7 +937,7 @@ func TestIaCToolsScriptVerifyMirror(t *testing.T) {
 func TestIaCToolsScriptWheels(t *testing.T) {
 	lock := func() map[string]any {
 		return map[string]any{
-			"lock_version": 2, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+			"lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
 			"hosts": iacHosts(), "tools": []any{}, "providers": []any{}, "checkov": iacCheckov(),
 		}
 	}

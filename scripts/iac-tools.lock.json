@@ -1,5 +1,5 @@
 {
-  "lock_version": 2,
+  "lock_version": 3,
   "date": "2026-12-01",
   "min_age_days": 14,
   "platform": "linux_amd64",
@@ -134,7 +134,7 @@
       "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
       "sha256": "723bebb0df8411daff1e5fc3862e28ff5581fe5634087f4c29a9aa41d78208b5",
       "archive": "zip",
-      "binary": "tofu",
+      "tag": "v1.13.2", "member": "tofu", "binary": "tofu",
       "binary_sha256": "949061cbb3c3d4558928ca9a459a5052b8c5e5545d17656f33316d2e3bc335f2",
       "signature": {
         "kind": "gpg",
@@ -153,7 +153,7 @@
       "url": "https://github.com/terraform-linters/tflint/releases/download/v0.66.0/tflint_linux_amd64.zip",
       "sha256": "22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e",
       "archive": "zip",
-      "binary": "tflint",
+      "tag": "v0.66.0", "member": "tflint", "binary": "tflint",
       "binary_sha256": "8f33a3e34dd83cd4bf43646f2e8492d4d5bb8941036a9ae517b611e56004e70d",
       "signature": {
         "kind": "cosign-keyless",
@@ -173,7 +173,7 @@
       "url": "https://github.com/terraform-linters/tflint-ruleset-aws/releases/download/v0.50.0/tflint-ruleset-aws_linux_amd64.zip",
       "sha256": "cdd433fdbc0929e7b9f9709dd9e72237fdfe1fc235674445c284b1e4b94a5c26",
       "archive": "zip",
-      "binary": "tflint-ruleset-aws",
+      "tag": "v0.50.0", "member": "tflint-ruleset-aws", "binary": "tflint-ruleset-aws",
       "binary_sha256": "74827e78596c9bc9a74cefef85479f39f7b40fb3fdee4c93572e95217406c8b5",
       "signature": {
         "kind": "gpg",
@@ -193,7 +193,7 @@
       "url": "https://github.com/terraform-linters/tflint-ruleset-azurerm/releases/download/v0.33.0/tflint-ruleset-azurerm_linux_amd64.zip",
       "sha256": "cd372389bd9ef17096ed7a9fbd856c0122521df141301685e974b269322819a8",
       "archive": "zip",
-      "binary": "tflint-ruleset-azurerm",
+      "tag": "v0.33.0", "member": "tflint-ruleset-azurerm", "binary": "tflint-ruleset-azurerm",
       "binary_sha256": "a71db870916e15c62523698f42fe4cd53db3eb7818362f64d966336bb8550474",
       "signature": {
         "kind": "gpg",
@@ -212,7 +212,7 @@
       "url": "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_Linux-64bit.tar.gz",
       "sha256": "c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0",
       "archive": "tar.gz",
-      "binary": "trivy",
+      "tag": "v0.76.1", "member": "trivy", "binary": "trivy",
       "binary_sha256": "d1dfca6ae10a1ad4540bb94e64f0510077c47008920a9b554986b39dca573d83",
       "signature": {
         "kind": "cosign-keyless",
@@ -222,7 +222,8 @@
         "checked": "2026-11-26",
         "note": "Bundle sigstore vérifié par l'agent avec cosign 3.1.1 hors ligne (racine de confiance lue dans sigstore/root-signing sans TUF) ; entrée du journal de transparence du 2026-10-21. Version postérieure à l'incident GHSA-69fq-xp46-6x23 (versions compromises 0.69.4 à 0.69.6) et non citée par l'avis."
       }
-    }
+    },
+    {"name": "z3", "kind": "tool", "version": "5.4.1", "published": "2026-11-10", "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip", "sha256": "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85", "archive": "zip", "tag": "z3-5.4.1", "member": "z3-5.4.1-x64-glibc-2.39/bin/z3", "binary": "z3", "binary_sha256": "2bb3e9e79cf9e256ac703f5c7cfb5e68958bdb74a372275ecd59828446f4a59e", "signature": {"kind": "none", "key": "", "identity": "", "issuer": "", "checked": "2026-12-02", "note": "No signature nor checksum file published by Z3Prover (HTTP 404 on .sig, .asc, .sha256, .sigstore.json, SHA256SUMS); MIT license read in LICENSE.txt at tag z3-5.4.1; sums recorded by the agent on 2026-12-02, to be checked by a human on the release page (H-tools-lock); tag commit dated 2026-11-10."}}
   ],
   "providers": [
     {
