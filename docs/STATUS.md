@@ -1186,6 +1186,18 @@ Tête vérifiée : `b964f73` (branche `main-6cpq6q`, PR #5). Tag proposé : `m0-
   6. jq sur `schemas/invariants/v1.json` : `true`.
   7. `go list -deps ./internal/verify/... | grep -c '/internal/llm'` : 0.
   8. `make -f Makefile verify-quick` : rc=0.
+- 2026-12-02 : **M3P P2a, revue sécurité : BLOCK** (4 hauts, 3 moyens, 4 bas, tous reproduits par le relecteur), **corrigés** (tests puis impl) ; seconde passe de revue à faire.
+  - Haut 1 (groupe hors plan, groupe par défaut) : règle ouverte gardée par un atome pour toute référence de groupe non résolue ou absente ; groupe source hors plan : tout nœud. `TestLoweringUnresolvedGroups`, `TestUnresolvedGroupNeverVerifies`.
+  - Haut 2 (indirection `local.`, `module.`, `each.`, `data.`) : `Resource.Indirect`, résolution par la configuration interdite. `TestIndirectReferenceNeverResolves`, `TestIndirectReferenceNeverVerifies`.
+  - Haut 3 (EIP par interface, attributs non lus) : instance libre pour une EIP par `network_interface` ; `NetworkFacts.Unread` (`network_interface`, `launch_template` d'instance), écart additif. `TestEIPByInterfaceIsFree`, `TestLoweringUnreadIsAdditive`, `TestEIPByInterfaceNeverVerifies`.
+  - Haut 4 (association principale à VPC inconnu) : alternative libre conservée tant qu'aucune table principale connue n'est établie. `TestFreeMainAssociationKeepsAlternative`, propriété `TestLoweringAddResourceMonotone`, `TestUnknownMainAssociationNeverHides`.
+  - Moyen 1 (`previous_address`, sélection vide) : suivi de `previous_address` ; adresse sélectionnée absente : `UNSUPPORTED` (`ReasonSelectionAbsent`). `TestTargetsFollowMovedAddress`.
+  - Moyen 2 (régression de la porte IaC) : `managed_db` lu par IAC-006 et IAC-002, quatre cas Rego (`opa-test` 226/226), générateur de `TestIaCRegoCasesRecomputed` étendu.
+  - Moyen 3 (instabilité de `TestSMTAgreesWithReach`) : non reproduite ici (3 sur 3 verts, 37 s) ; le test ne s'arrête plus au premier modèle ; l'adaptateur nomme la catégorie d'échec de `toolexec` (liste fermée) pour le diagnostic. Hypothèse : charge parallèle chez le relecteur.
+  - Bas corrigés : plan `complete: false` refusé (`ErrPartialPlan`, `TestVerifyRefusesPartialPlan`) ; anti-vacuité satisfaisable par construction documentée dans `FORMAL_MODEL.md`.
+  - Obligations datées : (jz) [bas, avant P5] résolution par nom refusée si le plan a plusieurs configurations du fournisseur AWS ; (ka) [bas, P3] empreinte de l'ensemble séparée par domaine (`tenant_id`, `schema_version`), ordre de `paths` normalisé, `Verify` contrôle `set.TenantID` au branchement P3/P4 ; (kb) [moyen, avant P6] remplacement à une autre adresse sans l'étiquette sélectionnée (sélection collante par identité de remplacement) ; (kc) [moyen, avant M3-T05] vérifier que `IaCInput` (références de règles vers groupes) ne lit pas une indirection `local.`/`module.` comme résolue.
+  - Menaces T218 à T223 insérées ; `MODEL_LIMITATIONS.md` corrigé (l'hypothèse sur les références et le groupe par défaut étaient fausses).
+- 2026-12-02 : **H4 réfutée** (mesure de l'agent sur Z3 5.4.1) : obligations IAM simples décidées en 12 à 46 ms, mais 40 motifs `Allow` et 40 `Deny` en `str.in_re` donnent `timeout` à 10 s. Conséquence prévue par l'ADR 0017 (D7) : correspondances de motifs précalculées en Go par automates, obligation propositionnelle. **Amendement de l'ADR 0017 à faire accepter avant le code de P2b.**
 
 ## En cours
 **M1 démarré.** Décisions de l'humain (2026-09-30) : Q2 à Q5 selon les recommandations de `docs/plans/M1-overview.md` ; Q1 : faux LLM scripté en CI, **plus vrais LLM multi-fournisseurs** (Claude, OpenAI, DeepSeek, Qwen, open-weight auto-hébergés) en exécution manuelle, avec refonte du rédacteur avant tout appel réel, adaptateur compatible OpenAI et politique des fournisseurs par ADR (recommandation de l'agent, à confirmer par l'humain avant ces tâches : evals synthétiques vers tout fournisseur, données client seulement vers un fournisseur traitant dans l'UE ou auto-hébergé). Plan amendé en conséquence. **Attente humaine** : accepter l'ADR 0004 (avant M1-T01) et l'ADR 0005, poser le tag `m1-start`, fournir au moins une clé API avant les tâches LLM réel. Aucune tâche en cours. ADR 0004, 0005 et 0006 acceptés par l'humain (`885a556`), tag `m1-start` posé. Prochaine tâche : M1-T02 `codec-replay`, précédée de l'obligation (ct). **Skill `intent-to-spec` modifié en M1-T03** (note D2 : `tenant_id` du scénario de référence invalide, `internal/intent/testdata/reference-ir.json` fait foi), à relire par l'humain. **Mode accéléré** (humain, 2026-09-30, « ça prend bcp de temps ») : seuls les constats critiques ou hauts de la revue sécurité relancent un cycle ; les constats moyens et bas deviennent des obligations datées pour M1 ; une seule campagne de mutations par tâche ; garde-fous inchangés (TDD, revue, acceptation, baseline humaine). **Périmètre réduit de M0-T23** (humain, 2026-09-30, « fais seulement le nécessaire ») : les 7 tests de la fiche seulement (plus les adaptations indispensables de `internal/archtest`), une mutation par test ; l'étape A du plan (obligations (s) à (w) et (y) de M0-T22 sur `internal/evals`) est reportée à M1. **Skill `loop-engineering/references/temporal-loop-skeleton.md` modifié en M0-T19d et M0-T20, à relire.** Rappel des décisions de M0-T19c (section 11 de son plan) retenues sur délégation de l'humain : (1) vérificateur factice réservé aux tests, même en `-dev` : T20 enregistre dans `make demo` un vérificateur qui refuse tout (issue `timed_out`) ; (2) en T19d, `Author` et le délai d'approbation viennent de l'entrée, `Author` restant une identité déclarée jusqu'à M4 ; (3) T19d : `func Spec() loops.LoopSpec` renvoyant un littéral constant, littéral `loops.ApprovalRequest` écrit dans l'appel ; (4) faux positifs acceptés (`internal/archtest` exempté de la règle des chaînes, import `.` interdit partout). Décisions de M0-T19b : Décisions de la section 10 du plan retenues sur délégation de l'humain (« continue sans t'arrêter, fais ce qu'il faut »), toutes dans le sens le plus strict, réversibles : (1) signal d'approbation admis seulement sous forme canonique, octets du hash et de la signature `[A-Za-z0-9+/=._:-@]` (plus strict que D2 de M0-T15, à confirmer avant M4 : une signature JSON ou PEM serait refusée) ; (2) charge trop grosse : `InvalidLoopSpec` avant toute activité ; (3) échec du proposeur sans `ProposeFailure` non repris (l'adaptateur LLM de T20 doit toujours le renvoyer après un appel facturé) ; (4) obligation (m) couverte par un critère statique en M0, test de rejeu d'historique en M1 ; (5) exemption du décodeur JSON retirée de `workflowcheck.config.yaml` en T19c ; (6) noms de spécification bornés (64 octets, jeu fermé). Amendement A3 retenu sur délégation de l'humain : M0-T19 découpée en T19a à T19d, M0 passe à 22 tâches (`docs/plans/M0-overview.md`, section 0 bis). A1 prime sur la fiche : pas de `ContinueAsNew` en M0. Décisions humaines ouvertes (section 13 du plan) : (1) relire A3 ; (3) liste d'admission ASCII et français pour les prompts ; (4) avant T20, câblage du vérificateur factice (étiquette de build avec ADR, binaire de développement distinct, ou vérificateur qui refuse tout) ; (5) avant T20, `-llm=anthropic` refusé en M0 sauf décision contraire ; (6) forme canonique du signal d'approbation en T19b, à confirmer avant M4.
@@ -2878,3 +2890,25 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 20:32 [harnais] phase : impl -> tests
 
 - 2026-12-02 20:34 [harnais] phase : tests -> impl
+
+- 2026-12-02 20:56 [harnais] RETOUR EN PHASE TESTS depuis impl : P2a security review BLOCK: unmanaged groups, indirect references, EIP by interface, free main association, moved targets, managed_db controls, incomplete plans
+
+- 2026-12-02 20:56 [harnais] phase : impl -> tests
+
+- 2026-12-02 20:57 [harnais] phase : tests -> impl
+
+- 2026-12-02 20:58 [harnais] RETOUR EN PHASE TESTS depuis impl : synthetic plan of aws_db_instance in TestIaCRegoCasesRecomputed
+
+- 2026-12-02 20:58 [harnais] phase : impl -> tests
+
+- 2026-12-02 20:59 [harnais] passage en impl avec tests verts (caractérisation) : test generator only; Rego and Go fixes already in place
+
+- 2026-12-02 20:59 [harnais] phase : tests -> impl
+
+- 2026-12-02 21:00 [harnais] RETOUR EN PHASE TESTS depuis impl : gofumpt on review test files
+
+- 2026-12-02 21:00 [harnais] phase : impl -> tests
+
+- 2026-12-02 21:00 [harnais] passage en impl avec tests verts (caractérisation) : formatting only
+
+- 2026-12-02 21:00 [harnais] phase : tests -> impl

@@ -213,15 +213,18 @@ func agreeOn(t *testing.T, s smt.Solver, c corpusModel) {
 		}
 		out, err := s.Check(context.Background(), e.obligation, nil, concordanceLimits)
 		if err != nil {
-			t.Fatalf("%s %s: Check: %v", c.name, path, err)
+			t.Errorf("%s %s: Check: %v", c.name, path, err)
+			continue
 		}
 		if out.Results[0] != smt.ResultSat {
-			t.Fatalf("%s %s: anti-vacuity %s", c.name, path, out.Results[0])
+			t.Errorf("%s %s: anti-vacuity %s", c.name, path, out.Results[0])
+			continue
 		}
 		if e.depthCheck >= 0 {
 			over := out.Results[e.depthCheck] == smt.ResultSat
 			if over != (rerr != nil) {
-				t.Fatalf("%s: bound check %s, reach error %v", c.name, out.Results[e.depthCheck], rerr)
+				t.Errorf("%s: bound check %s, reach error %v", c.name, out.Results[e.depthCheck], rerr)
+				continue
 			}
 			if over {
 				continue
@@ -233,7 +236,8 @@ func agreeOn(t *testing.T, s smt.Solver, c corpusModel) {
 		for i, x := range e.targets {
 			got := out.Results[e.firstTarget+i]
 			if got != smt.ResultSat && got != smt.ResultUnsat {
-				t.Fatalf("%s %s %s: %s", c.name, path, x, got)
+				t.Errorf("%s %s %s: %s", c.name, path, x, got)
+				continue
 			}
 			want := slices.ContainsFunc(res.FromInternet, func(p reach.Path) bool { return p.Target == x })
 			if path == pathDirect {

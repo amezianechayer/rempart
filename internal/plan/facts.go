@@ -130,6 +130,9 @@ type NetworkFacts struct {
 	RoutesStatus   Status
 	Ingress        []Rule
 	IngressStatus  Status
+	// Unread lists, sorted, the attributes of the resource that could open a
+	// flow and that the model does not read (additive, D7).
+	Unread []string
 }
 
 // IAMFacts are the IAM facts of a resource (P2b).
@@ -156,10 +159,12 @@ type Snapshot struct {
 // ResourceFacts are the facts of one resource.
 type ResourceFacts struct {
 	Address, Type string
-	Class         TypeClass
-	Tags          Tags
-	Network       *NetworkFacts
-	IAM           *IAMFacts
+	// PreviousAddress is the address before a moved block (candidate).
+	PreviousAddress string
+	Class           TypeClass
+	Tags            Tags
+	Network         *NetworkFacts
+	IAM             *IAMFacts
 }
 
 // typeClasses is the exhaustive table of D3: every type the model reads.

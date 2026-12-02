@@ -49,19 +49,42 @@ const (
 
 // Fixed reasons of a status other than VERIFIED and VIOLATED.
 const (
-	ReasonRestrictive    = "restrictive construction outside the model"
-	ReasonAdditive       = "additive construction outside the model: not proven"
-	ReasonKind           = "kind of invariant not modeled yet"
-	ReasonIncoherent     = "incoherent model (anti-vacuity)"
-	ReasonBound          = "unfolding over its bound"
-	ReasonSolver         = "solver error"
-	ReasonTimeout        = "solver timeout"
-	ReasonUnknown        = "solver unknown"
-	ReasonWitness        = "witness not confirmed by reach"
-	ReasonNetworkTooWide = "network too large for the lowering"
-	ReasonEncoding       = "network outside the encoding"
-	ReasonBudget         = "verification over its budget"
+	ReasonRestrictive     = "restrictive construction outside the model"
+	ReasonAdditive        = "additive construction outside the model: not proven"
+	ReasonKind            = "kind of invariant not modeled yet"
+	ReasonIncoherent      = "incoherent model (anti-vacuity)"
+	ReasonBound           = "unfolding over its bound"
+	ReasonSolver          = "solver error"
+	ReasonTimeout         = "solver timeout"
+	ReasonUnknown         = "solver unknown"
+	ReasonWitness         = "witness not confirmed by reach"
+	ReasonNetworkTooWide  = "network too large for the lowering"
+	ReasonEncoding        = "network outside the encoding"
+	ReasonBudget          = "verification over its budget"
+	ReasonSelectionAbsent = "selected address absent from the plan"
 )
+
+// ErrPartialPlan: a plan marked incomplete is never verified.
+var ErrPartialPlan = errors.New("verify: plan marked incomplete")
+
+// selectionAbsent reports whether an address the invariant selects is in
+// neither snapshot (by address or previous address).
+func selectionAbsent(inv Invariant, prior, candidate plan.Snapshot) bool {
+	sel := inv.selection()
+	if sel == nil {
+		return false
+	}
+	for _, a := range sel.Addresses {
+		found := false
+		for _, s := range []plan.Snapshot{prior, candidate} {
+			found = found || slices.ContainsFunc(s.Resources, func(r plan.ResourceFacts) bool { return r.Address == a || r.PreviousAddress == a })
+		}
+		if !found {
+			return true
+		}
+	}
+	return false
+}
 
 // Bounds of one verification (D5).
 const (
@@ -161,6 +184,8 @@ func compileAll(set InvariantSet, prior, candidate plan.Snapshot, n Network, ner
 		switch {
 		case inv.Kind != KindNoReach:
 			c.status, c.reason = StatusUnsupported, ReasonKind
+		case selectionAbsent(inv, prior, candidate):
+			c.status, c.reason = StatusUnsupported, ReasonSelectionAbsent
 		case len(c.targets) == 0:
 			c.status = StatusVerified
 		case nerr != nil:
@@ -212,6 +237,9 @@ func Compile(set InvariantSet, prior, candidate plan.Snapshot) ([]Obligation, Co
 
 // Verify checks the approved invariants of set on the transition of p.
 func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Report, error) {
+	if p.Complete != nil && !*p.Complete {
+		return Report{}, ErrPartialPlan
+	}
 	prior, candidate, err := plan.Transition(p)
 	if err != nil {
 		return Report{}, err
@@ -255,7 +283,7 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 		for _, tr := range res.Targets {
 			res.Status = Worst(res.Status, tr.Status)
 		}
-		if c.ob == nil && len(res.Targets) == 0 && c.status != "" {
+		if c.ob == nil && (len(res.Targets) == 0 || c.reason == ReasonSelectionAbsent) && c.status != "" {
 			// A kind not modeled stays unsupported, even without a target.
 			res.Status = c.status
 		}

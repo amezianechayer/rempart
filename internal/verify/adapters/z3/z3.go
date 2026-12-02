@@ -87,8 +87,9 @@ func (z *Z3) run(ctx context.Context, obligation []byte, args []string, timeout 
 		return toolexec.Result{}, smt.ErrTimeout
 	case err != nil:
 		// Isolation unavailable, checksum mismatch, output over its bound,
-		// missing binary, killed: never a result.
-		return toolexec.Result{}, fmt.Errorf("%w: run refused or failed", smt.ErrSolver)
+		// missing binary, killed: never a result. The category is fixed text,
+		// for diagnosis.
+		return toolexec.Result{}, fmt.Errorf("%w: run refused or failed (%s)", smt.ErrSolver, runFailure(err))
 	case res.ExitCode != 0:
 		return toolexec.Result{}, fmt.Errorf("%w: exit code %d", smt.ErrSolver, res.ExitCode)
 	}
@@ -163,4 +164,25 @@ func (z *Z3) check(ctx context.Context, script []byte, checks int, withValues fu
 		return smt.Outcome{}, fmt.Errorf("%w: second run disagrees", smt.ErrSolver)
 	}
 	return withVals, nil
+}
+
+// runFailure names the category of a failed run, from a closed list.
+func runFailure(err error) string {
+	for _, c := range []struct {
+		err  error
+		name string
+	}{
+		{toolexec.ErrIsolationUnavailable, "isolation unavailable"},
+		{toolexec.ErrIsolationSetup, "isolation setup"},
+		{toolexec.ErrChecksum, "checksum"},
+		{toolexec.ErrOutputTooLarge, "output over its bound"},
+		{toolexec.ErrKilled, "killed"},
+		{toolexec.ErrSpec, "spec"},
+		{context.Canceled, "canceled"},
+	} {
+		if errors.Is(err, c.err) {
+			return c.name
+		}
+	}
+	return "start or wait"
 }

@@ -79,7 +79,7 @@ func snapshot(side Side, rs []Resource) Snapshot {
 	out := Snapshot{Side: side, Resources: []ResourceFacts{}}
 	for _, r := range rs {
 		class, _ := TypeClassOf(r.Type)
-		f := ResourceFacts{Address: r.Address, Type: r.Type, Class: class, Tags: ix.tags(r)}
+		f := ResourceFacts{Address: r.Address, Type: r.Type, PreviousAddress: r.PreviousAddress, Class: class, Tags: ix.tags(r)}
 		if class == ClassModeled {
 			f.Network = ix.network(r)
 		}
@@ -105,6 +105,9 @@ func (ix index) lookup(types []string, attr, value string) []string {
 // configured returns the resources of types the configuration of attr
 // references, and whether every reference of the attribute names one.
 func (ix index) configured(r Resource, attr string, types []string) ([]string, bool) {
+	if slices.Contains(r.Indirect, attr) {
+		return nil, false
+	}
 	refs := r.References[attr]
 	var out []string
 	for _, ref := range refs {
@@ -390,8 +393,17 @@ func (ix index) network(r Resource) *NetworkFacts {
 		n.Subnet = ix.ref(r, "subnet_id", []string{"aws_subnet"}, "id")
 		n.SecurityGroups = ix.instanceGroups(r)
 		n.PublicIP = ix.boolean(r, "associate_public_ip_address")
+		for _, attr := range []string{"launch_template", "network_interface"} {
+			if UnknownAt(r, attr) || len(ListAt(r, attr)) > 0 {
+				n.Unread = append(n.Unread, attr)
+			}
+		}
 	case "aws_eip":
 		n.Instance = ix.ref(r, "instance", []string{"aws_instance"}, "id")
+		// Bound through an interface, it may be on any instance.
+		if eni, _ := r.After["network_interface"].(string); eni != "" || UnknownAt(r, "network_interface") {
+			n.Instance = Ref{Status: StatusUnknown, From: ix.from(r, "network_interface")}
+		}
 	case "aws_db_instance":
 		n.SubnetGroup = ix.ref(r, "db_subnet_group_name", []string{"aws_db_subnet_group"}, "name")
 		n.SecurityGroups = ix.refs(r, "vpc_security_group_ids", groups, "id")

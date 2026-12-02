@@ -393,6 +393,9 @@ func planOf(t *testing.T, in policy.IaCInput) plan.Plan {
 			after["root_block_device"] = []any{map[string]any{"encrypted": val(r.Encrypted)}}
 		case "aws_ebs_volume":
 			after["encrypted"] = val(r.Encrypted)
+		case "aws_db_instance":
+			after["publicly_accessible"] = val(r.PublicIP)
+			after["storage_encrypted"] = val(r.Encrypted)
 		case "aws_launch_template":
 			after["block_device_mappings"] = []any{map[string]any{"device_name": "/dev/xvda", "ebs": []any{map[string]any{"encrypted": strconv.FormatBool(val(r.Encrypted))}}}}
 			after["network_interfaces"] = []any{map[string]any{"associate_public_ip_address": strconv.FormatBool(val(r.PublicIP))}}

@@ -205,6 +205,9 @@ func (lw *lowering) coverage(r plan.ResourceFacts) {
 		return
 	}
 	add := func(reason string) { lw.gap(r.Address, plan.ClassUnsupportedAdditive, reason) }
+	if len(n.Unread) > 0 {
+		add("attribute outside the model")
+	}
 	if n.RoutesStatus == plan.StatusUnsupported || n.IngressStatus == plan.StatusUnsupported {
 		add("value outside the grammar")
 	}
@@ -340,13 +343,14 @@ func (lw *lowering) routed(sub plan.Ref) []cond {
 		}
 	}
 	if !explicit {
-		mains := len(tables)
+		knownMain := false // a main table of the VPC established by known facts
 		if vpc.Status.Known() {
 			for _, m := range lw.byType["aws_main_route_table_association"] {
 				n := m.Network
 				switch {
 				case n.VPC.Status.Known() && n.VPC.Address == vpc.Address:
 					tables = append(tables, table{n.RouteTable, lw.known(n.VPC.From)})
+					knownMain = knownMain || n.RouteTable.Status.Known()
 				case n.VPC.Status.Free():
 					tables = append(tables, table{n.RouteTable, lw.free("main_association_vpc", n.VPC.From, vpc.Address)})
 				}
@@ -356,16 +360,19 @@ func (lw *lowering) routed(sub plan.Ref) []cond {
 				switch {
 				case n.VPC.Status.Known() && n.VPC.Address == vpc.Address:
 					tables = append(tables, table{plan.Ref{Status: plan.StatusKnown, Address: d.Address, From: n.VPC.From}, lw.known(n.VPC.From)})
+					knownMain = true
 				case n.VPC.Status.Free():
 					tables = append(tables, table{plan.Ref{Status: plan.StatusKnown, Address: d.Address, From: n.VPC.From}, lw.free("default_table_vpc", n.VPC.From, vpc.Address)})
 				}
 			}
 			if v := lw.net(vpc.Address); v != nil && v.RouteTable.Status.Known() {
 				tables = append(tables, table{v.RouteTable, lw.known(v.RouteTable.From)})
+				knownMain = true
 			}
 		}
-		if len(tables) == mains {
-			// The main table is not resolved: the route atom is free.
+		if !knownMain {
+			// No known main table of the VPC: whatever free associations
+			// say, the route atom stays free (review of M3P P2a).
 			tables = append(tables, table{plan.Ref{Status: plan.StatusUnknown, From: sub.From}, cond{}})
 		}
 	}
@@ -660,6 +667,24 @@ func (lw *lowering) into(x string) {
 			}
 		}
 	}
+	// A group outside the plan (an identifier that resolves to nothing) or
+	// the default group of the VPC (no group at all): its rules are unknown,
+	// an open rule guarded by an atom (review of M3P P2a).
+	refs := lw.net(x).SecurityGroups
+	var meaning string
+	switch {
+	case refs.Status.Free():
+		meaning = "group_outside_plan"
+	case refs.Status == plan.StatusAbsent:
+		meaning = "default_group"
+	default:
+		return
+	}
+	pseudo := "\x00" + meaning + "|" + x
+	gr := groupRule{openRule(refs.From), lw.free(meaning, refs.From), pseudo}
+	for _, f := range lw.flows(gr) {
+		lw.sources(line, x, pseudo, gr, f, and(gr.c, f.c), exposure)
+	}
 }
 
 // sources emits the rules of one flow of one rule of group g towards x.
@@ -720,6 +745,12 @@ func (lw *lowering) sources(line Line, x, g string, gr groupRule, f flow, base c
 				group string
 				c     cond
 			}{g2.Address, lw.free("source_group", r.SourceGroup.From, gr.id, g2.Address)})
+		}
+		// A source group outside the plan may hold any node.
+		for _, y := range lw.nodes {
+			if y != x {
+				lw.emit(LineN3, rule(y, nil), base, lw.free("source_outside_plan", r.SourceGroup.From, gr.id, y))
+			}
 		}
 	}
 	switch {

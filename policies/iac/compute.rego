@@ -11,7 +11,7 @@ import data.rempart.iac.lib
 #   frameworks: {}
 deny contains f if {
 	some vm in input.resources
-	vm.kind in {"vm", "vm_template"}
+	vm.kind in {"vm", "vm_template", "managed_db"}
 	public(vm)
 	meta := rego.metadata.rule()
 	f := {"control_id": meta.custom.control_id, "resource": vm.address}

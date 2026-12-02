@@ -60,6 +60,9 @@ type Plan struct {
 	// PriorState are the resources of prior_state, sorted by address: After
 	// holds their values, Actions are nil. Nil when the plan has none.
 	PriorState []Resource
+	// Complete is the complete flag of the plan (nil when absent): a plan
+	// marked incomplete is never verified formally.
+	Complete *bool
 }
 
 // Resource is one change of the plan. After and AfterUnknown are decoded
@@ -82,6 +85,14 @@ type Resource struct {
 	// resources it references, from configuration (decision 1 of the plan
 	// of M3-T03b): sorted, without attribute or instance key.
 	References map[string][]string
+	// Indirect lists the sorted top-level attributes whose configuration
+	// also references a local, a module output, each or a data source: their
+	// value is never read from the references of the configuration (review
+	// of M3P P2a).
+	Indirect []string
+	// PreviousAddress is the address of the resource before a moved block
+	// (empty when it did not move).
+	PreviousAddress string
 	// Configured lists the sorted top-level attributes and blocks the
 	// configuration of the resource writes (obligation (jd)); nil when the
 	// plan has no configuration for it (unknown, read the least safe way).
@@ -115,6 +126,7 @@ var (
 	providerRe = regexp.MustCompile(`^registry\.opentofu\.org/[a-z0-9-]{1,64}/[a-z0-9-]{1,64}$`)
 	versionRe  = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]{1,64})?$`)
 	deposedRe  = regexp.MustCompile(`^[0-9a-f]{8}$`)
+	previousRe = regexp.MustCompile(`^[A-Za-z0-9_.\[\]"-]{1,512}$`)
 )
 
 // Decode reads the JSON of tofu show -json of a plan.
@@ -142,6 +154,13 @@ func Decode(b []byte) (Plan, error) {
 	if raw, ok := top["terraform_version"]; ok && (json.Unmarshal(raw, &p.TofuVersion) != nil || !versionRe.MatchString(p.TofuVersion)) {
 		return Plan{}, invalid("terraform_version")
 	}
+	if raw, ok := top["complete"]; ok {
+		var complete bool
+		if json.Unmarshal(raw, &complete) != nil {
+			return Plan{}, invalid("complete")
+		}
+		p.Complete = &complete
+	}
 	if raw, ok := top["errored"]; ok {
 		var errored bool
 		if json.Unmarshal(raw, &errored) != nil || errored {
@@ -166,7 +185,7 @@ func Decode(b []byte) (Plan, error) {
 			return Plan{}, err
 		}
 		if e, ok := refs[configAddress(r)]; ok {
-			r.References, r.Configured = e.refs, e.configured
+			r.References, r.Configured, r.Indirect = e.refs, e.configured, e.indirect
 			if r.Configured == nil {
 				r.Configured = []string{}
 			}
@@ -213,6 +232,9 @@ func decodeResource(raw json.RawMessage) (Resource, error) {
 	}
 	if raw, ok := m["deposed"]; ok && (json.Unmarshal(raw, &r.Deposed) != nil || !deposedRe.MatchString(r.Deposed)) {
 		return Resource{}, invalid("deposed key")
+	}
+	if raw, ok := m["previous_address"]; ok && (json.Unmarshal(raw, &r.PreviousAddress) != nil || !previousRe.MatchString(r.PreviousAddress)) {
+		return Resource{}, invalid("previous address")
 	}
 	var change map[string]json.RawMessage
 	if json.Unmarshal(m["change"], &change) != nil || change == nil {

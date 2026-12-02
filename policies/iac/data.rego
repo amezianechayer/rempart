@@ -9,7 +9,7 @@ package rempart.iac.data
 #   frameworks: {}
 deny contains f if {
 	some r in input.resources
-	r.kind in {"disk", "vm", "vm_template", "node_pool"}
+	r.kind in {"disk", "vm", "vm_template", "node_pool", "managed_db"}
 	not r.encrypted == true
 	meta := rego.metadata.rule()
 	f := {"control_id": meta.custom.control_id, "resource": r.address}

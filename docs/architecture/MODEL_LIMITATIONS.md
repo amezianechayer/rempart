@@ -14,9 +14,13 @@ Ces limites sont voulues et testées. Aucune ne conclut à `VERIFIED` à tort : 
 
 ## Lecture du plan
 
-- Une référence inconnue (valeur calculée à l'application) est lue par les références de la configuration, seulement si elles nomment exactement les ressources attendues ; sinon elle est libre. Hypothèse : une référence unique de configuration d'un attribut entièrement inconnu est sa valeur (une expression conditionnelle sur une variable n'apparaît pas dans les références de la configuration).
+- Une référence inconnue (valeur calculée à l'application) est lue par les références de la configuration seulement si elles nomment exactement les ressources attendues et si l'expression de l'attribut ne passe par aucun `local.`, `module.`, `each.` ni `data.` ; sinon elle est libre. Hypothèse restante : une expression conditionnelle sur une variable liste les ressources de ses deux branches (une référence unique est donc la valeur).
 - Un identifiant connu qui ne désigne aucune ressource du plan est inconnu (libre).
-- Le groupe de sécurité par défaut d'un VPC n'est pas modélisé (`aws_default_security_group` hors table, donc restrictif) ; une instance sans groupe n'a aucune règle d'entrée.
+- Un groupe de sécurité hors du plan (identifiant non résolu) et le groupe par défaut du VPC (instance ou base sans groupe) portent une règle ouverte (tous protocoles, tous ports, toute source) gardée par un atome : jamais une instance fermée en silence. Un groupe source hors du plan peut contenir tout nœud.
+- Une EIP posée par `network_interface` peut viser toute instance (référence libre). Les attributs d'instance hors modèle qui peuvent ouvrir un flux (`network_interface`, `launch_template`) sont des écarts additifs.
+- La résolution par nom (`db_subnet_group_name`, `security_groups`) ignore la région et l'alias du fournisseur (obligation (jz)).
+- Une sélection par adresse suit `previous_address` (bloc `moved`) ; une adresse sélectionnée absente des deux instantanés rend l'invariant `UNSUPPORTED`. Un remplacement à une autre adresse sans l'étiquette sélectionnée échappe encore à la sélection collante (obligation (kb)).
+- Un plan marqué incomplet (`complete: false`) n'est jamais vérifié.
 
 ## Abaissement et encodage
 

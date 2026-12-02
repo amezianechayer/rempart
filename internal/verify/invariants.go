@@ -277,7 +277,8 @@ func selects(sel *Selection, types []string, r plan.ResourceFacts) bool {
 	if sel == nil || !slices.Contains(types, r.Type) {
 		return false
 	}
-	if slices.Contains(sel.Types, r.Type) || slices.Contains(sel.Addresses, r.Address) {
+	if slices.Contains(sel.Types, r.Type) || slices.Contains(sel.Addresses, r.Address) ||
+		(r.PreviousAddress != "" && slices.Contains(sel.Addresses, r.PreviousAddress)) {
 		return true
 	}
 	if sel.Tag == nil {

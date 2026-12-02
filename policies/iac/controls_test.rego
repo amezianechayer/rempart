@@ -105,6 +105,18 @@ test_iac_006_ko_nic if lib.ko("IAC-006", lib.patch("azurerm_network_interface.n"
 
 test_iac_006_ko_eip if lib.ko("IAC-006", lib.plus(lib.res("aws_eip.e", "aws_eip", "public_ip", "aws", {"refs": {"instance": ["aws_instance.i"]}, "public_ip": true})))
 
+# Review of M3P P2a: a managed database is a compute exposure and an
+# encryption subject too (aws_db_instance, kind managed_db).
+db(facts) := lib.res("aws_db_instance.d", "aws_db_instance", "managed_db", "aws", facts)
+
+test_iac_006_ok_private_db if lib.ok("IAC-006", lib.plus(db({"public_ip": false, "encrypted": true})))
+
+test_iac_006_ko_public_db if lib.ko("IAC-006", lib.plus(db({"public_ip": true, "encrypted": true})))
+
+test_iac_002_ok_encrypted_db if lib.ok("IAC-002", lib.plus(db({"public_ip": false, "encrypted": true})))
+
+test_iac_002_ko_db if lib.ko("IAC-002", lib.plus(db({"public_ip": false, "encrypted": false})))
+
 # IAC-007: AKS with local accounts.
 test_iac_007_ok if lib.ok("IAC-007", lib.base)
 

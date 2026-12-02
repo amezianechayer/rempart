@@ -154,7 +154,7 @@ func TestStatusMapping(t *testing.T) {
 	})
 
 	t.Run("no_target_is_verified", func(t *testing.T) {
-		raw := []byte(`{"schema_version":"1","tenant_id":"acme","invariants":[{"id":"INV-NET-009","version":1,"kind":"no_reach","status":"approved","params":{"targets":{"addresses":["aws_instance.absent"]},"paths":["direct"]}}]}`)
+		raw := []byte(`{"schema_version":"1","tenant_id":"acme","invariants":[{"id":"INV-NET-009","version":1,"kind":"no_reach","status":"approved","params":{"targets":{"tag":{"key":"tier","value":"none"}},"paths":["direct"]}}]}`)
 		none, err := LoadInvariants(raw)
 		if err != nil {
 			t.Fatal(err)

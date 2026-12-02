@@ -17,8 +17,10 @@ var (
 	resourceRefRe = regexp.MustCompile(`^(data\.)?[a-z][a-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
 	// notResource are the prefixes of references that name no resource.
 	notResource = []string{"var.", "local.", "module.", "path.", "each.", "count.", "self.", "terraform."}
-	callNameRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
-	instanceRe  = regexp.MustCompile(`\[[^\[\]]*\]`)
+	// indirectRefs stand for values the references list does not name.
+	indirectRefs = []string{"local.", "module.", "each.", "data."}
+	callNameRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
+	instanceRe   = regexp.MustCompile(`\[[^\[\]]*\]`)
 )
 
 const maxModuleDepth = 16
@@ -67,6 +69,7 @@ func configReferences(raw json.RawMessage) (map[string]configEntry, error) {
 type configEntry struct {
 	refs       map[string][]string
 	configured []string
+	indirect   []string
 }
 
 func walkModule(m configModule, prefix string, depth int, out map[string]configEntry) error {
@@ -78,16 +81,22 @@ func walkModule(m configModule, prefix string, depth int, out map[string]configE
 			return invalid("configuration resource address")
 		}
 		refs := map[string][]string{}
+		var indirect []string
 		for attr, expr := range r.Expressions {
 			set := map[string]bool{}
-			if err := collect(expr, prefix, set, 0); err != nil {
+			through := false
+			if err := collect(expr, prefix, set, &through, 0); err != nil {
 				return err
 			}
 			if len(set) > 0 {
 				refs[attr] = slices.Sorted(maps.Keys(set))
 			}
+			if through {
+				indirect = append(indirect, attr)
+			}
 		}
-		out[prefix+r.Address] = configEntry{refs: refs, configured: slices.Sorted(maps.Keys(r.Expressions))}
+		slices.Sort(indirect)
+		out[prefix+r.Address] = configEntry{refs: refs, configured: slices.Sorted(maps.Keys(r.Expressions)), indirect: indirect}
 	}
 	for name, call := range m.ModuleCalls {
 		if !callNameRe.MatchString(name) {
@@ -105,7 +114,9 @@ func walkModule(m configModule, prefix string, depth int, out map[string]configE
 
 // collect gathers, anywhere in an expression, the resource references of
 // its references lists.
-func collect(raw json.RawMessage, prefix string, set map[string]bool, depth int) error {
+// A reference through a local, a module output, each or a data source sets
+// *through: the resources it stands for are not in the list.
+func collect(raw json.RawMessage, prefix string, set map[string]bool, through *bool, depth int) error {
 	if depth > maxDepth {
 		return invalid("expression nested too deep")
 	}
@@ -117,7 +128,7 @@ func collect(raw json.RawMessage, prefix string, set map[string]bool, depth int)
 			return invalid("expression")
 		}
 		for _, it := range items {
-			if err := collect(it, prefix, set, depth+1); err != nil {
+			if err := collect(it, prefix, set, through, depth+1); err != nil {
 				return err
 			}
 		}
@@ -136,13 +147,16 @@ func collect(raw json.RawMessage, prefix string, set map[string]bool, depth int)
 					return invalid("references not strings")
 				}
 				for _, ref := range refs {
+					if slices.ContainsFunc(indirectRefs, func(p string) bool { return strings.HasPrefix(ref, p) }) {
+						*through = true
+					}
 					if resourceRefRe.MatchString(ref) && !slices.ContainsFunc(notResource, func(p string) bool { return strings.HasPrefix(ref, p) }) {
 						set[prefix+ref] = true
 					}
 				}
 				continue
 			}
-			if err := collect(v, prefix, set, depth+1); err != nil {
+			if err := collect(v, prefix, set, through, depth+1); err != nil {
 				return err
 			}
 		}
