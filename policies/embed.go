@@ -10,3 +10,9 @@ import "embed"
 //
 //go:embed design/*.rego
 var Design embed.FS
+
+// IaC is the iac pack (loop L3, ADR 0014 D9): iac/*.rego, tests included in
+// the embedded files and excluded by the adapter.
+//
+//go:embed iac/*.rego
+var IaC embed.FS

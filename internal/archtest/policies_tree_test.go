@@ -248,6 +248,10 @@ func TestPoliciesTreeClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// designEmbed is policies/embed.go before the iac pack (ADR 0014 D9): the
+	// negative controls below start from the design pack alone.
+	designEmbed, _, _ := strings.Cut(embedSrc, "\n// IaC is the iac pack")
+	designEmbed += "\n"
 	t.Run("repository", func(t *testing.T) {
 		sub, err := fs.Sub(repo, "policies")
 		if err != nil {
@@ -283,34 +287,34 @@ func TestPoliciesTreeClosed(t *testing.T) {
 		{name: "valid", fsys: base(nil)},
 		{
 			name: "valid_second_pack", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.iac.b\n")}),
-			embed: embedSrc + iacVar, adapterGo: adapter + newIaC,
+			embed: designEmbed + iacVar, adapterGo: adapter + newIaC,
 		},
 		{
 			name: "valid_renamed_import", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("# Pack IaC.\n\npackage rempart.iac.b\n")}),
-			embed: embedSrc + iacVar,
+			embed: designEmbed + iacVar,
 			adapterGo: "package opa\n\nimport pol \"" + policiesImport + "\"\n\nfunc NewDesign() (*Engine, error) { return newEngine(pol.Design, DefaultOptions) }\n" +
 				"func NewIaC() (*Engine, error) { return newEngine(pol.IaC, DefaultOptions) }\n",
 		},
 		// Obligation (hb): a comment or a string naming the variable is not a read.
 		{
 			name: "read_in_comment_only", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.iac.b\n")}),
-			embed: embedSrc + iacVar, adapterGo: adapter + "// policies.IaC is compiled by NewIaC.\n",
+			embed: designEmbed + iacVar, adapterGo: adapter + "// policies.IaC is compiled by NewIaC.\n",
 			want: []string{"embedded variable IaC not read by the OPA adapter"},
 		},
 		{
 			name: "read_in_string_only", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.iac.b\n")}),
-			embed: embedSrc + iacVar, adapterGo: adapter + "var name = \"policies.IaC\"\n",
+			embed: designEmbed + iacVar, adapterGo: adapter + "var name = \"policies.IaC\"\n",
 			want: []string{"embedded variable IaC not read by the OPA adapter"},
 		},
 		{
 			name: "read_of_another_package", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.iac.b\n")}),
-			embed: embedSrc + iacVar, adapterGo: "package opa\n\nimport policies \"example.com/other\"\nimport real \"" + policiesImport + "\"\n\nvar _ = real.Design\nvar _ = policies.IaC\n",
+			embed: designEmbed + iacVar, adapterGo: "package opa\n\nimport policies \"example.com/other\"\nimport real \"" + policiesImport + "\"\n\nvar _ = real.Design\nvar _ = policies.IaC\n",
 			want: []string{"embedded variable IaC not read by the OPA adapter"},
 		},
 		// Obligation (he) (T153, T155): package bound to its pack directory.
 		{
 			name: "iac_declares_design", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.design.x\n")}),
-			embed: embedSrc + iacVar, adapterGo: adapter + newIaC,
+			embed: designEmbed + iacVar, adapterGo: adapter + newIaC,
 			want: []string{"policies/iac/b.rego: package \"rempart.design.x\", want rempart.iac."},
 		},
 		{
@@ -344,10 +348,10 @@ func TestPoliciesTreeClosed(t *testing.T) {
 		},
 		{
 			name: "embedded_never_read", fsys: base(map[string]*fstest.MapFile{"iac/b.rego": file("package rempart.iac.b\n")}),
-			embed: embedSrc + iacVar, want: []string{"embedded variable IaC not read by the OPA adapter"},
+			embed: designEmbed + iacVar, want: []string{"embedded variable IaC not read by the OPA adapter"},
 		},
 		{
-			name: "whole_directory_pattern", fsys: base(nil), embed: strings.Replace(embedSrc, "//go:embed design/*.rego", "//go:embed design", 1),
+			name: "whole_directory_pattern", fsys: base(nil), embed: strings.Replace(designEmbed, "//go:embed design/*.rego", "//go:embed design", 1),
 			want: []string{"pattern must be exactly <pack>/*.rego", "policies/design: .rego files not embedded"},
 		},
 		{
@@ -359,12 +363,12 @@ func TestPoliciesTreeClosed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			embed, adapterGo := c.embed, c.adapterGo
 			if embed == "" {
-				embed = embedSrc
+				embed = designEmbed
 			}
 			if adapterGo == "" {
 				adapterGo = adapter
 			}
-			if c.name == "whole_directory_pattern" && embed == embedSrc {
+			if c.name == "whole_directory_pattern" && embed == designEmbed {
 				t.Fatalf("mutation did not apply: %s", strconv.Quote(embedSrc))
 			}
 			expectProblems(t, checkPoliciesTree(c.fsys, embed, map[string]string{"adapter.go": adapterGo}), c.want)

@@ -662,3 +662,87 @@ func azureDiagnostic(r plan.Resource, o *IaCResource) {
 	}
 	o.AuditLog = b(audit && !unknownAt(r, "enabled_log"))
 }
+
+// factKinds are the kinds that may carry each optional fact.
+var factKinds = map[string][]string{
+	"ingress":                 {"firewall", "firewall_rule"},
+	"public_endpoint":         {"cluster"},
+	"public_cidrs":            {"cluster"},
+	"local_accounts_disabled": {"cluster"},
+	"audit_log":               {"cluster", "diagnostic"},
+	"encrypted":               {"vm", "disk"},
+	"key_rotation":            {"key"},
+	"public_ip":               {"vm", "nic", "public_ip"},
+	"allow_any_action":        {"iam_policy", "iam_role"},
+	"allow_any_resource":      {"iam_policy", "iam_role"},
+}
+
+// Check refuses an input NewIaCInput cannot produce (obligation (hp), T160):
+// every resource consistent with the extractor of its type (kind, cloud,
+// taggability, facts of its kind only), every string in its grammar,
+// addresses unique.
+func (in IaCInput) Check() error {
+	if in.Version != "1" {
+		return iacErr("version")
+	}
+	if _, err := checkIaCContext(in.Context); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, r := range in.Resources {
+		e, ok := extractors[r.Type]
+		switch {
+		case !ok:
+			return iacErr("resource type without extractor")
+		case !addressRe.MatchString(r.Address) || seen[r.Address]:
+			return iacErr("resource address invalid or repeated")
+		case r.Kind != e.kind || r.Cloud != e.cloud || r.Taggable != e.taggable:
+			return iacErr("resource kind, cloud or taggability against its type")
+		case !r.Taggable && len(r.TagKeys) > 0:
+			return iacErr("tag keys on a resource without tags")
+		}
+		seen[r.Address] = true
+		for _, k := range r.TagKeys {
+			if !tagKeyRe.MatchString(k) {
+				return iacErr("tag key")
+			}
+		}
+		for attr, refs := range r.Refs {
+			if !attrRe.MatchString(attr) {
+				return iacErr("reference attribute")
+			}
+			for _, a := range refs {
+				if !addressRe.MatchString(a) {
+					return iacErr("reference address")
+				}
+			}
+		}
+		for _, rule := range r.Ingress {
+			if rule.FromPort < 0 || rule.ToPort > 65535 || rule.FromPort > rule.ToPort || !slices.Contains([]string{"all", "icmp", "tcp", "udp"}, rule.Protocol) {
+				return iacErr("ingress rule")
+			}
+			for _, c := range rule.CIDRs {
+				if p, err := netip.ParsePrefix(c); err != nil || p.Masked().String() != c {
+					return iacErr("ingress CIDR")
+				}
+			}
+		}
+		for _, c := range r.PublicCIDRs {
+			if p, err := netip.ParsePrefix(c); err != nil || p.Masked().String() != c {
+				return iacErr("public CIDR")
+			}
+		}
+		present := map[string]bool{
+			"ingress": len(r.Ingress) > 0, "public_endpoint": r.PublicEndpoint != nil, "public_cidrs": len(r.PublicCIDRs) > 0,
+			"local_accounts_disabled": r.LocalAccountsDisabled != nil, "audit_log": r.AuditLog != nil, "encrypted": r.Encrypted != nil,
+			"key_rotation": r.KeyRotation != nil, "public_ip": r.PublicIP != nil,
+			"allow_any_action": r.AllowAnyAction != nil, "allow_any_resource": r.AllowAnyResource != nil,
+		}
+		for fact, on := range present {
+			if on && !slices.Contains(factKinds[fact], r.Kind) {
+				return iacErr("fact outside the kind of the resource")
+			}
+		}
+	}
+	return nil
+}

@@ -48,7 +48,8 @@ opa-test:
 	@if [ -z "$$(find "$$POLICIES_DIR" -type f -name '*.rego' -print -quit 2>/dev/null)" ]; then \
 		echo "opa-test : aucun fichier .rego sous $$POLICIES_DIR, étape OPA sans objet."; \
 	else \
-		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR"; \
+		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR/design" && \
+		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/iac-input-v1.json "$$POLICIES_DIR/iac" && \
 		go tool opa test "$$POLICIES_DIR"; \
 	fi
 

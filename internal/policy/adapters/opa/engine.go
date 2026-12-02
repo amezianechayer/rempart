@@ -51,7 +51,30 @@ var (
 // Source of the findings of the design pack.
 const Source = "policy:design"
 
-const query = "data.rempart.design[_].deny[_]"
+// IaCSource is the source of the findings of the iac pack (ADR 0014 D9).
+const IaCSource = "policy:iac"
+
+// packSpec is what differs between two packs (ADR 0014 D9): the directory of
+// the embedded files, the document of the compiled pack, the query, the
+// input schema and the source of the findings. Every barrier is shared.
+type packSpec struct {
+	dir    string
+	root   ast.Ref
+	query  string
+	schema string
+	source string
+}
+
+var (
+	designPack = packSpec{
+		dir: "design", root: ast.Ref{ast.DefaultRootDocument, ast.StringTerm("rempart"), ast.StringTerm("design")},
+		query: "data.rempart.design[_].deny[_]", schema: schemas.PolicyDesignInput, source: Source,
+	}
+	iacPack = packSpec{
+		dir: "iac", root: ast.Ref{ast.DefaultRootDocument, ast.StringTerm("rempart"), ast.StringTerm("iac")},
+		query: "data.rempart.iac[_].deny[_]", schema: schemas.PolicyIaCInput, source: IaCSource,
+	}
+)
 
 var (
 	controlIDRe  = regexp.MustCompile(`^[A-Z0-9]{2,5}-[0-9]{3}$`)
@@ -68,6 +91,7 @@ type Engine struct {
 	sorted   []policydomain.Control
 	digest   string
 	opts     Options
+	spec     packSpec
 }
 
 var _ policy.Evaluator = (*Engine)(nil)
@@ -75,15 +99,23 @@ var _ policy.Evaluator = (*Engine)(nil)
 // NewDesign compiles the embedded design pack with DefaultOptions.
 func NewDesign() (*Engine, error) { return newEngine(policies.Design, DefaultOptions) }
 
+// NewIaC compiles the embedded iac pack with DefaultOptions (ADR 0014 D9),
+// through the same barriers as the design pack.
+func NewIaC() (*Engine, error) { return newEngineFor(policies.IaC, DefaultOptions, iacPack) }
+
 func invalid(reason string) error { return fmt.Errorf("%w: %s", ErrPackInvalid, reason) }
 
-// newEngine compiles the pack: the files of design/ but the tests, every one a
-// .rego file of package rempart.design.<name>.
-func newEngine(pack fs.FS, o Options) (*Engine, error) {
+// newEngine compiles a design pack: the files of design/ but the tests, every
+// one a .rego file of package rempart.design.<name>.
+func newEngine(pack fs.FS, o Options) (*Engine, error) { return newEngineFor(pack, o, designPack) }
+
+// newEngineFor compiles the pack of spec: the files of <dir>/ but the tests,
+// every one a .rego file of package rempart.<dir>.<name>.
+func newEngineFor(pack fs.FS, o Options, spec packSpec) (*Engine, error) {
 	if o.Timeout <= 0 || o.MaxInputBytes <= 0 || o.MaxFindings <= 0 {
 		return nil, invalid("options")
 	}
-	files, err := readPack(pack)
+	files, err := readPackIn(pack, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -98,13 +130,13 @@ func newEngine(pack fs.FS, o Options) (*Engine, error) {
 		if err != nil {
 			return nil, invalid("parse: " + err.Error())
 		}
-		if err := checkModule(m); err != nil {
+		if err := checkModuleIn(m, spec); err != nil {
 			return nil, err
 		}
 		modules[f.path] = m
 	}
 
-	ss, err := inputSchema()
+	ss, err := inputSchemaOf(spec.schema)
 	if err != nil {
 		return nil, err
 	}
@@ -112,18 +144,18 @@ func newEngine(pack fs.FS, o Options) (*Engine, error) {
 	if c.Compile(modules); c.Failed() {
 		return nil, invalid("compile: " + c.Errors.Error())
 	}
-	if err := checkCompiledDataRefs(c); err != nil {
+	if err := checkCompiledDataRefsIn(c, spec.root); err != nil {
 		return nil, err
 	}
 	controls, err := verifyMetadata(c)
 	if err != nil {
 		return nil, err
 	}
-	pq, err := rego.New(rego.Compiler(c), rego.Query(query), rego.StrictBuiltinErrors(true)).PrepareForEval(context.Background())
+	pq, err := rego.New(rego.Compiler(c), rego.Query(spec.query), rego.StrictBuiltinErrors(true)).PrepareForEval(context.Background())
 	if err != nil {
 		return nil, invalid("prepare")
 	}
-	e := &Engine{pq: pq, controls: controls, digest: hex.EncodeToString(h.Sum(nil)), opts: o}
+	e := &Engine{pq: pq, controls: controls, digest: hex.EncodeToString(h.Sum(nil)), opts: o, spec: spec}
 	for _, ctl := range controls {
 		e.sorted = append(e.sorted, ctl)
 	}
@@ -136,21 +168,21 @@ type packFile struct {
 	src  []byte
 }
 
-// readPack reads design/: .rego files only (a data file would be read by opa
+// readPackIn reads <dir>/ of the pack: .rego files only (a data file would be read by opa
 // test and ignored by the engine), tests excluded, sorted by path.
-func readPack(pack fs.FS) ([]packFile, error) {
+func readPackIn(pack fs.FS, spec packSpec) ([]packFile, error) {
 	var files []packFile
 	err := fs.WalkDir(pack, ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
 		case d.IsDir():
-			if p != "." && p != "design" {
-				return invalid("directory outside design/")
+			if p != "." && p != spec.dir {
+				return invalid("directory outside " + spec.dir + "/")
 			}
 			return nil
-		case !strings.HasPrefix(p, "design/") || !strings.HasSuffix(p, ".rego"):
-			return invalid("file other than design/*.rego")
+		case !strings.HasPrefix(p, spec.dir+"/") || !strings.HasSuffix(p, ".rego"):
+			return invalid("file other than " + spec.dir + "/*.rego")
 		case strings.HasSuffix(p, "_test.rego"):
 			return nil
 		}
@@ -177,10 +209,12 @@ func readPack(pack fs.FS) ([]packFile, error) {
 // checkModule is the barrier applied before compilation (ADR 0011 D3): package
 // rempart.design.<name>, no builtin outside the capabilities (print included,
 // which the compiler would erase silently), no with modifier.
-func checkModule(m *ast.Module) error {
+func checkModule(m *ast.Module) error { return checkModuleIn(m, designPack) }
+
+func checkModuleIn(m *ast.Module, spec packSpec) error {
 	p := m.Package.Path
-	if len(p) != 4 || !p[0].Equal(ast.DefaultRootDocument) || !p[1].Equal(ast.StringTerm("rempart")) || !p[2].Equal(ast.StringTerm("design")) {
-		return invalid("package outside rempart.design")
+	if len(p) != 4 || !p[0].Equal(ast.DefaultRootDocument) || !p[1].Equal(ast.StringTerm("rempart")) || !p[2].Equal(ast.StringTerm(spec.dir)) {
+		return invalid("package outside rempart." + spec.dir)
 	}
 	if name, ok := p[3].Value.(ast.String); !ok || !packageRe.MatchString(string(name)) {
 		return invalid("package name")
@@ -213,7 +247,7 @@ func checkModule(m *ast.Module) error {
 	if bad != nil {
 		return bad
 	}
-	if err := checkDataRefs(m); err != nil {
+	if err := checkDataRefsIn(m, spec.root); err != nil {
 		return err
 	}
 	// Obligation (fe) (T108, T120): no string of the grammar of a control_id
@@ -241,8 +275,8 @@ func checkModule(m *ast.Module) error {
 	return nil
 }
 
-// packRoot is the document of the compiled pack: data.rempart.design.
-var packRoot = ast.Ref{ast.DefaultRootDocument, ast.StringTerm("rempart"), ast.StringTerm("design")}
+// packRoot is the document of the compiled design pack: data.rempart.design.
+var packRoot = designPack.root
 
 // headTerms are the terms of the head reference of r and of each rule of its
 // else chain, past the rule name: OPA's AST visitor walks the key, the value
@@ -257,12 +291,12 @@ func headTerms(r *ast.Rule) []*ast.Term {
 	return out
 }
 
-// checkDataRefs: obligation (fk) (ADR 0011 D3, T109). Every reference to data,
+// checkDataRefsIn: obligation (fk) (ADR 0011 D3, T109). Every reference to data,
 // in a package, an import, a rule head (its reference included, obligation
 // (hd)) or body, a comprehension, an every domain or an index, starts with
 // packRoot: no bare data, no index on data or on rempart, no other pack, no
 // test package.
-func checkDataRefs(m *ast.Module) error {
+func checkDataRefsIn(m *ast.Module, root ast.Ref) error {
 	var bad error
 	var visit func(x any) bool
 	visit = func(x any) bool {
@@ -271,7 +305,7 @@ func checkDataRefs(m *ast.Module) error {
 		}
 		switch v := x.(type) {
 		case ast.Ref:
-			if len(v) > 0 && v[0].Equal(ast.DefaultRootDocument) && !v.HasPrefix(packRoot) {
+			if len(v) > 0 && v[0].Equal(ast.DefaultRootDocument) && !v.HasPrefix(root) {
 				bad = invalid("data reference outside the pack")
 				return true
 			}
@@ -309,10 +343,12 @@ func checkDataRefs(m *ast.Module) error {
 // comprehensions rewritten, every reference whose head is data starts with
 // packRoot, in the head reference of every rule too (obligation (hd)); its
 // reason is its own, so that a test tells the two barriers apart.
-func checkCompiledDataRefs(c *ast.Compiler) error {
+func checkCompiledDataRefs(c *ast.Compiler) error { return checkCompiledDataRefsIn(c, packRoot) }
+
+func checkCompiledDataRefsIn(c *ast.Compiler, root ast.Ref) error {
 	var bad error
 	visit := func(x any) bool {
-		if r, ok := x.(ast.Ref); ok && bad == nil && len(r) > 0 && r[0].Equal(ast.DefaultRootDocument) && !r.HasPrefix(packRoot) {
+		if r, ok := x.(ast.Ref); ok && bad == nil && len(r) > 0 && r[0].Equal(ast.DefaultRootDocument) && !r.HasPrefix(root) {
 			bad = invalid("compiled reference to data outside the pack")
 		}
 		return bad != nil
@@ -382,8 +418,10 @@ func checkDeny(r *ast.Rule) error {
 }
 
 // inputSchema reads schemas/policy/design-input-v1.json for the type checker.
-func inputSchema() (*ast.SchemaSet, error) {
-	raw, err := schemas.FS.ReadFile(schemas.PolicyDesignInput)
+func inputSchema() (*ast.SchemaSet, error) { return inputSchemaOf(schemas.PolicyDesignInput) }
+
+func inputSchemaOf(path string) (*ast.SchemaSet, error) {
+	raw, err := schemas.FS.ReadFile(path)
 	if err != nil {
 		return nil, invalid("input schema")
 	}
@@ -490,11 +528,44 @@ func callsMetadata(r *ast.Rule) bool {
 	return found
 }
 
-// Evaluate evaluates the pack on in (ADR 0011 D3, D4).
+// Evaluate evaluates the design pack on in (ADR 0011 D3, D4).
 func (e *Engine) Evaluate(ctx context.Context, in policy.DesignInput) ([]loopsdomain.Finding, error) {
+	if e.spec.dir != designPack.dir {
+		return nil, ErrEvaluation
+	}
 	if err := in.Check(); err != nil {
 		return nil, err
 	}
+	ids := make(map[string]bool, len(in.Graph.Nodes)+len(in.Graph.Edges))
+	for _, n := range in.Graph.Nodes {
+		ids[n.ID] = true
+	}
+	for _, x := range in.Graph.Edges {
+		ids[x.ID] = true
+	}
+	return e.evaluate(ctx, in, ids)
+}
+
+// EvaluateIaC evaluates the iac pack on in (ADR 0014 D9): every finding names
+// an address of the input; an input whose facts contradict the extractor of
+// their type is refused before any evaluation.
+func (e *Engine) EvaluateIaC(ctx context.Context, in policy.IaCInput) ([]loopsdomain.Finding, error) {
+	if e.spec.dir != iacPack.dir {
+		return nil, ErrEvaluation
+	}
+	if err := in.Check(); err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(in.Resources))
+	for _, r := range in.Resources {
+		ids[r.Address] = true
+	}
+	return e.evaluate(ctx, in, ids)
+}
+
+// evaluate runs the prepared query on in, bounded; each output is exactly
+// {control_id, resource}, a control of the pack and an identifier of ids.
+func (e *Engine) evaluate(ctx context.Context, in any, ids map[string]bool) ([]loopsdomain.Finding, error) {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return nil, ErrEvaluation
@@ -511,13 +582,6 @@ func (e *Engine) Evaluate(ctx context.Context, in policy.DesignInput) ([]loopsdo
 	value, err := ast.InterfaceToValue(doc)
 	if err != nil {
 		return nil, ErrEvaluation
-	}
-	ids := make(map[string]bool, len(in.Graph.Nodes)+len(in.Graph.Edges))
-	for _, n := range in.Graph.Nodes {
-		ids[n.ID] = true
-	}
-	for _, x := range in.Graph.Edges {
-		ids[x.ID] = true
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, e.opts.Timeout)
@@ -552,7 +616,7 @@ func (e *Engine) Evaluate(ctx context.Context, in policy.DesignInput) ([]loopsdo
 			continue
 		}
 		seen[[2]string{id, res}] = true
-		out = append(out, loopsdomain.Finding{Code: id, Source: Source, Severity: ctl.Severity, Resource: res, Message: ctl.Title})
+		out = append(out, loopsdomain.Finding{Code: id, Source: e.spec.source, Severity: ctl.Severity, Resource: res, Message: ctl.Title})
 	}
 	return loopsdomain.Sort(out), nil
 }

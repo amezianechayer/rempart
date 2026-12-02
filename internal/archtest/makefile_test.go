@@ -725,9 +725,16 @@ func reachableTargets(mf parsedMakefile, root string) []string {
 	return names
 }
 
-// opaCheckCommand is the check of ADR 0011 D6: strict mode, the capabilities
-// of the embedded engine and the input schema, through the OPA of go.mod.
-const opaCheckCommand = `go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR"`
+// opaCheckCommands are the checks of ADR 0011 D6, one per pack (ADR 0014
+// D9): strict mode, the capabilities of the embedded engine and the input
+// schema of the pack, through the OPA of go.mod.
+var opaCheckCommands = []string{
+	`go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR/design"`,
+	`go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/iac-input-v1.json "$$POLICIES_DIR/iac"`,
+}
+
+// opaCheckCommand is the check of the design pack.
+var opaCheckCommand = opaCheckCommands[0]
 
 // checkOpaTest: rule 10, amended by ADR 0011 D6: OPA runs only through go tool
 // (the version pinned by go.mod), never a binary found in PATH or named by the
@@ -737,8 +744,10 @@ func checkOpaTest(mf parsedMakefile, problems *problemList) {
 	if !regoGlobRe.MatchString(recipe) {
 		problems.addf("Makefile: target opa-test must look for *.rego files before running OPA")
 	}
-	if !strings.Contains(recipe, opaCheckCommand) {
-		problems.addf("Makefile: target opa-test must run %s (ADR 0011 D6)", opaCheckCommand)
+	for _, cmd := range opaCheckCommands {
+		if !strings.Contains(recipe, cmd) {
+			problems.addf("Makefile: target opa-test must run %s (ADR 0011 D6, ADR 0014 D9)", cmd)
+		}
 	}
 	for _, loc := range opaCommandRe.FindAllStringIndex(recipe, -1) {
 		if !strings.HasSuffix(recipe[:loc[0]], "go tool ") {
@@ -820,7 +829,8 @@ opa-test:
 	@if [ -z "$$(find "$$POLICIES_DIR" -type f -name '*.rego' -print -quit 2>/dev/null)" ]; then \
 		echo "opa-test : aucun fichier .rego sous $$POLICIES_DIR, étape OPA sans objet."; \
 	else \
-		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR"; \
+		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design-input-v1.json "$$POLICIES_DIR/design" && \
+		go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/iac-input-v1.json "$$POLICIES_DIR/iac" && \
 		go tool opa test "$$POLICIES_DIR"; \
 	fi
 
@@ -1045,8 +1055,14 @@ func TestMakefileTargets(t *testing.T) {
 			},
 			{
 				name: "opa_check_not_strict",
-				src:  mustReplace(t, valid, "go tool opa check --strict ", "go tool opa check "),
+				src:  mustReplace(t, valid, "go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design", "go tool opa check --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/design"),
 				want: []string{"target opa-test must run go tool opa check --strict"},
+			},
+			{
+				// ADR 0014 D9: the iac pack is checked against its own schema.
+				name: "opa_check_iac_missing",
+				src:  mustReplace(t, valid, "--schema schemas/policy/iac-input-v1.json \"$$POLICIES_DIR/iac\"", "--schema schemas/policy/design-input-v1.json \"$$POLICIES_DIR/iac\""),
+				want: []string{"target opa-test must run go tool opa check --strict --capabilities internal/policy/adapters/opa/capabilities.json --schema schemas/policy/iac-input-v1.json"},
 			},
 			{
 				name: "opa_check_without_schema",
