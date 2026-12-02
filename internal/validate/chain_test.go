@@ -67,6 +67,8 @@ var fakeDefaults = map[string]fakeResult{
 	"tflint":        {stdout: `{"issues":[],"errors":[]}`},
 	"checkov":       {stdout: checkovOK},
 	"trivy":         {stdout: trivyOK},
+	"tofu plan":     {},
+	"tofu show":     {stdout: `{"format_version":"1.2","resource_changes":[]}`},
 }
 
 func (f *fakeRun) run(_ context.Context, s toolexec.Spec) (toolexec.Result, error) {
@@ -196,13 +198,16 @@ func TestChainShortCircuit(t *testing.T) {
 		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{
 			vdomain.StageStatic: stOK, vdomain.StageFmt: stOK, vdomain.StageInit: stOK, vdomain.StageValidate: stOK,
 			vdomain.StageTflint: stOK, vdomain.StageCheckov: stOK, vdomain.StageTrivy: stOK,
-			vdomain.StagePlan: stN, vdomain.StagePolicy: stN, vdomain.StageEquivalence: stN, vdomain.StageCost: stN,
+			// M3-T03b: the plan runs; no evaluator in the options, so the
+			// policy is not evaluated.
+			vdomain.StagePlan: stOK, vdomain.StagePolicy: stN, vdomain.StageEquivalence: stN, vdomain.StageCost: stN,
 		})
 		calls := f.called()
-		if len(calls) != 6 || !slices.Equal(calls[:3], []string{"tofu fmt", "tofu init", "tofu validate"}) {
-			t.Fatalf("calls %v, want fmt, init, validate, then the three scanners", calls)
+		if len(calls) != 8 || !slices.Equal(calls[:3], []string{"tofu fmt", "tofu init", "tofu validate"}) ||
+			!slices.Equal(calls[6:], []string{"tofu plan", "tofu show"}) {
+			t.Fatalf("calls %v, want fmt, init, validate, the three scanners, then plan and show", calls)
 		}
-		scanners := slices.Sorted(slices.Values(calls[3:]))
+		scanners := slices.Sorted(slices.Values(calls[3:6]))
 		if !slices.Equal(scanners, []string{"checkov", "tflint", "trivy"}) {
 			t.Errorf("scanners %v", scanners)
 		}
@@ -215,7 +220,7 @@ func TestChainShortCircuit(t *testing.T) {
 	t.Run("fmt_not_blocking", func(t *testing.T) {
 		f := &fakeRun{results: map[string]fakeResult{"tofu fmt": {code: 3}}}
 		r := run(t, f, fakeToolchain(t, allTools...), goodBundle(), full)
-		if !hasCode(r, CodeTofuFmt, "tofu", loopsdomain.SeverityLow) || len(r.Findings) != 1 || len(f.called()) != 6 {
+		if !hasCode(r, CodeTofuFmt, "tofu", loopsdomain.SeverityLow) || len(r.Findings) != 1 || len(f.called()) != 8 {
 			t.Errorf("unformatted: %+v, calls %v; want TOFU_FMT low only, every tool run", r.Findings, f.called())
 		}
 		wantStatuses(t, r, map[vdomain.Stage]vdomain.StageStatus{vdomain.StageFmt: stF, vdomain.StageTrivy: stOK})
@@ -360,15 +365,23 @@ func TestChainShortCircuit(t *testing.T) {
 			if !slices.Equal(s.ReadOnly, tc.ReadOnlyRoots()) {
 				t.Errorf("%s: ReadOnly %v, want the private copy of the toolchain", name, s.ReadOnly)
 			}
-			if want := name == "tofu init" || name == "tofu validate"; s.WriteData != want {
+			// tofu plan writes its plan file in data/, tofu show reads it there.
+			if want := name == "tofu init" || name == "tofu validate" || name == "tofu plan" || name == "tofu show"; s.WriteData != want {
 				t.Errorf("%s: WriteData %v, want %v", name, s.WriteData, want)
 			}
 			for _, e := range s.Env {
-				if strings.HasPrefix(e, "AWS_") || strings.HasPrefix(e, "ARM_") || strings.HasPrefix(e, "TF_DATA_DIR") {
+				fake := name == "tofu plan" && (e == "AWS_ACCESS_KEY_ID=FAKE-OFFLINE-PLAN" || e == "AWS_SECRET_ACCESS_KEY=FAKE-OFFLINE-PLAN")
+				if (strings.HasPrefix(e, "AWS_") && !fake) || strings.HasPrefix(e, "ARM_") || strings.HasPrefix(e, "TF_DATA_DIR") {
 					t.Errorf("%s: env %q", name, e)
 				}
 			}
 			switch {
+			case name == "tofu plan":
+				// ADR 0014 D8: TofuEnv, the FAKE keys and rempart_offline_plan.
+				want := append(tc.TofuEnv(), "AWS_ACCESS_KEY_ID=FAKE-OFFLINE-PLAN", "AWS_SECRET_ACCESS_KEY=FAKE-OFFLINE-PLAN", "TF_VAR_rempart_offline_plan=true")
+				if !slices.Equal(s.Env, want) {
+					t.Errorf("tofu plan: env %v, want %v", s.Env, want)
+				}
 			case strings.HasPrefix(name, "tofu"):
 				if !slices.Equal(s.Env, tc.TofuEnv()) {
 					t.Errorf("%s: env %v, want TofuEnv", name, s.Env)

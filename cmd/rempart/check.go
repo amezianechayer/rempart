@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/amezianechayer/rempart/internal/policy"
+	"github.com/amezianechayer/rempart/internal/policy/adapters/opa"
 	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
 
 	"github.com/amezianechayer/rempart/internal/validate"
@@ -65,7 +67,17 @@ func runCheckCommand(args []string, stdout, stderr io.Writer) int {
 	} else {
 		tc := loadCheckToolchain(stderr)
 		defer func() { _ = tc.Close() }()
-		r, err := validate.Run(context.Background(), tc, tree, validate.Options{Mode: mode, Timeout: checkToolTimeout, MaxOutputBytes: checkMaxOutput})
+		// The iac pack judges the plan (ADR 0014 D9); the owner tag is the
+		// one Rempart renders in every bundle (default_tags).
+		pack, err := opa.NewIaC()
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, name+": iac policy pack not loaded")
+			return exitRefused
+		}
+		r, err := validate.Run(context.Background(), tc, tree, validate.Options{
+			Mode: mode, Timeout: checkToolTimeout, MaxOutputBytes: checkMaxOutput,
+			Policy: pack, IaCContext: policy.IaCContext{RequiredTags: []string{"owner"}},
+		})
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, name+": check failed") // fixed text: an error may name a path of the tree
 			return exitRefused

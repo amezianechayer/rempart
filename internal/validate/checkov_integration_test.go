@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
+	"github.com/amezianechayer/rempart/internal/policy"
 	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
 	"github.com/amezianechayer/rempart/internal/validate/toolexec"
 )
@@ -213,5 +215,84 @@ func TestChainOnFixtures(t *testing.T) {
 				t.Errorf("%d Checkov findings, want some: %v", n, c.findings)
 			}
 		})
+	}
+}
+
+// recordingPolicy keeps the input of the iac pack (the pack itself is proven
+// in internal/policy/adapters/opa).
+type recordingPolicy struct{ in *policy.IaCInput }
+
+func (p *recordingPolicy) EvaluateIaC(_ context.Context, in policy.IaCInput) ([]loopsdomain.Finding, error) {
+	p.in = &in
+	return nil, nil
+}
+
+// TestChainPlanReal proves D8 of ADR 0014 on the real tools (step 4 of the
+// plan of M3-T03b): a root wired for the offline plan (rempart_offline_plan)
+// plans with no credential and no network, its plan is decoded and its facts
+// reach the iac pack (default tags included); equivalence stays not
+// evaluated.
+func TestChainPlanReal(t *testing.T) {
+	tc := loadRepoToolchain(t)
+	const main = `terraform {
+  required_version = "1.13.2"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "6.72.0"
+    }
+  }
+}
+
+provider "aws" {
+  region                      = "eu-west-3"
+  skip_credentials_validation = var.rempart_offline_plan
+  skip_requesting_account_id  = var.rempart_offline_plan
+  skip_metadata_api_check     = var.rempart_offline_plan
+  skip_region_validation      = var.rempart_offline_plan
+  default_tags {
+    tags = { owner = "team-a" }
+  }
+}
+
+variable "rempart_offline_plan" {
+  type    = bool
+  default = false
+}
+
+resource "aws_kms_key" "k" {
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "Root"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::111122223333:root" }
+      Action    = "kms:*"
+      Resource  = "*"
+    }]
+  })
+}
+`
+	pol := &recordingPolicy{}
+	r, err := Run(context.Background(), tc, bundleFS(map[string]string{"README.md": "# Bundle\n", "infra/main.tf": main}),
+		Options{Mode: ModeBundle, Timeout: 10 * time.Minute, MaxOutputBytes: 32 << 20, Policy: pol, IaCContext: policy.IaCContext{RequiredTags: []string{"owner"}}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := map[vdomain.Stage]vdomain.StageStatus{}
+	for _, s := range r.Stages {
+		got[s.Stage] = s.Status
+	}
+	if got[vdomain.StagePlan] != vdomain.StatusOK || got[vdomain.StagePolicy] != vdomain.StatusOK || got[vdomain.StageEquivalence] != vdomain.StatusNotEvaluated {
+		t.Fatalf("stages %+v, findings %+v; want plan and policy ok, equivalence not evaluated", r.Stages, r.Findings)
+	}
+	if pol.in == nil || len(pol.in.Resources) != 1 {
+		t.Fatalf("input of the pack %+v, want the one key of the plan", pol.in)
+	}
+	k := pol.in.Resources[0]
+	if k.Address != "aws_kms_key.k" || k.KeyRotation == nil || !*k.KeyRotation || !slices.Contains(k.TagKeys, "owner") {
+		t.Errorf("facts of the key %+v, want its rotation and the owner tag of default_tags", k)
 	}
 }

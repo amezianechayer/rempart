@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +18,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
 	loopsdomain "github.com/amezianechayer/rempart/internal/loops/domain"
+	"github.com/amezianechayer/rempart/internal/plan"
+	"github.com/amezianechayer/rempart/internal/policy"
 	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
 	"github.com/amezianechayer/rempart/internal/validate/toolexec"
 )
@@ -34,6 +38,45 @@ type Options struct {
 	Mode           Mode
 	Timeout        time.Duration // per tool run
 	MaxOutputBytes int64         // per output stream of a tool
+	// Policy evaluates the iac pack (opa.Engine.EvaluateIaC), injected by the
+	// caller (rule adapters-edge); nil leaves the policy stage not evaluated.
+	Policy PolicyEvaluator
+	// IaCContext are the facts of the graph for the iac pack.
+	IaCContext policy.IaCContext
+	// Variables are the values of the variables of the roots, passed to the
+	// plan as TF_VAR_<name> (ADR 0014 D8: never a .tfvars of the tree).
+	Variables map[string]string
+}
+
+// PolicyEvaluator evaluates the iac pack on the facts of a plan.
+type PolicyEvaluator interface {
+	EvaluateIaC(ctx context.Context, in policy.IaCInput) ([]loopsdomain.Finding, error)
+}
+
+// Codes of the policy stage.
+const (
+	CodePolicyInputInvalid = "POLICY_INPUT_INVALID"
+	CodePolicyFailed       = "POLICY_FAILED"
+)
+
+var (
+	variableNameRe  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	variableValueRe = regexp.MustCompile(`^[A-Za-z0-9_.:/@+=,-]{0,256}$`)
+	// fallbackSources are the providers that cannot plan offline (section
+	// "Résultat de la sonde" of ADR 0014, TestOfflinePlanProbe): a root that
+	// requires one takes the fallback of D8.
+	fallbackSources = []string{"registry.opentofu.org/hashicorp/azurerm"}
+)
+
+// checkVariables refuses a variable outside the grammar, or the reserved
+// rempart_offline_plan, set by the chain alone.
+func checkVariables(vars map[string]string) bool {
+	for k, v := range vars {
+		if !variableNameRe.MatchString(k) || !variableValueRe.MatchString(v) || k == "rempart_offline_plan" {
+			return false
+		}
+	}
+	return true
 }
 
 // toolStages and portStages are the stages after the gate, in the order of
@@ -62,7 +105,7 @@ const registry = "registry.opentofu.org/"
 // without any tool. An error is returned for a cancelled context or a broken
 // workspace only.
 func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.Report, error) {
-	if (o.Mode != ModeBundle && o.Mode != ModeModule) || o.Timeout <= 0 || o.MaxOutputBytes <= 0 {
+	if (o.Mode != ModeBundle && o.Mode != ModeModule) || o.Timeout <= 0 || o.MaxOutputBytes <= 0 || !checkVariables(o.Variables) {
 		return vdomain.Report{}, errors.New("validate: invalid chain options")
 	}
 	snap, static := Judge(bundle, o.Mode)
@@ -226,7 +269,7 @@ func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso
 		return nil, nil, false, err
 	}
 	defer func() { _ = ws.Close() }()
-	lockErr, err := fillWorkspace(ws, snap, root, tc)
+	lockErr, sources, err := fillWorkspace(ws, snap, root, tc)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -280,10 +323,74 @@ func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso
 		stages = append(stages, skipped(root, o.Mode, portStages)...)
 		return stages, all, true, nil
 	}
-	for _, s := range portStages {
-		stages = append(stages, vdomain.StageResult{Stage: s, Status: vdomain.StatusNotEvaluated, Root: label})
+	notEvaluated := func(from vdomain.Stage) {
+		for _, s := range portStages[slices.Index(portStages, from):] {
+			stages = append(stages, vdomain.StageResult{Stage: s, Status: vdomain.StatusNotEvaluated, Root: label})
+		}
 	}
-	return stages, all, false, nil
+	// Fallback of D8: a provider that cannot plan offline. A module alone has
+	// no provider configuration to plan with: its stage is tofu test (T04).
+	if o.Mode == ModeModule || slices.ContainsFunc(sources, func(s string) bool { return slices.Contains(fallbackSources, s) }) {
+		notEvaluated(vdomain.StagePlan)
+		return stages, all, false, ctx.Err()
+	}
+	planned, out := rr.plan()
+	if result(vdomain.StagePlan, out, "tofu") {
+		stages = append(stages, skipped(root, o.Mode, portStages[1:])...)
+		return stages, all, true, ctx.Err()
+	}
+	if o.Policy == nil {
+		notEvaluated(vdomain.StagePolicy)
+		return stages, all, false, ctx.Err()
+	}
+	if result(vdomain.StagePolicy, rr.policy(planned), "") {
+		stages = append(stages, skipped(root, o.Mode, portStages[2:])...)
+		return stages, all, true, ctx.Err()
+	}
+	notEvaluated(vdomain.StageEquivalence)
+	return stages, all, false, ctx.Err()
+}
+
+// plan runs tofu plan offline (ADR 0014 D8: no refresh, no lock, the plan
+// file in data/, the FAKE keys, rempart_offline_plan and the variables of the
+// options), then tofu show -json, read by plan.Decode.
+func (rr rootRun) plan() (plan.Plan, stageOutcome) {
+	file := filepath.Join(rr.ws.DataDir(), "plan.bin")
+	env := append(rr.tc.tofuEnv(), "AWS_ACCESS_KEY_ID=FAKE-OFFLINE-PLAN", "AWS_SECRET_ACCESS_KEY=FAKE-OFFLINE-PLAN", "TF_VAR_rempart_offline_plan=true")
+	names := make([]string, 0, len(rr.o.Variables))
+	for k := range rr.o.Variables {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	for _, k := range names {
+		env = append(env, "TF_VAR_"+k+"="+rr.o.Variables[k])
+	}
+	out := rr.run("tofu", []string{"plan", "-refresh=false", "-lock=false", "-input=false", "-no-color", "-out=" + file}, env, true, []int{0}, "")
+	if out.failed {
+		return plan.Plan{}, out
+	}
+	shown := rr.run("tofu", []string{"show", "-json", "-no-color", file}, rr.tc.tofuEnv(), true, []int{0}, "")
+	if shown.failed {
+		return plan.Plan{}, shown
+	}
+	p, err := plan.Decode(shown.stdout)
+	if err != nil {
+		return plan.Plan{}, stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolOutputInvalid, "tofu", "plan outside its closed form")}, failed: true}
+	}
+	return p, stageOutcome{code: shown.code}
+}
+
+// policy judges the facts of the plan by the iac pack (ADR 0014 D9).
+func (rr rootRun) policy(p plan.Plan) stageOutcome {
+	in, err := policy.NewIaCInput(p, rr.o.IaCContext)
+	if err != nil {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodePolicyInputInvalid, "policy:iac", "plan without facts for the iac pack")}, failed: true}
+	}
+	fs, err := rr.o.Policy.EvaluateIaC(rr.ctx, in)
+	if err != nil {
+		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodePolicyFailed, "policy:iac", "evaluation of the iac pack failed")}, failed: true}
+	}
+	return stageOutcome{findings: fs}
 }
 
 // fillWorkspace writes the files of the root from the snapshot of the gate,
@@ -292,8 +399,7 @@ func runRoot(ctx context.Context, tc *Toolchain, snap Snapshot, root string, iso
 // root requires (obligation (hm)), and but the test files of a module, whose
 // stage (tofu test) comes with the modules (T171). lockErr when a required
 // provider is outside the lock.
-func fillWorkspace(ws *toolexec.Workspace, snap Snapshot, root string, tc *Toolchain) (lockErr bool, err error) {
-	var sources []string
+func fillWorkspace(ws *toolexec.Workspace, snap Snapshot, root string, tc *Toolchain) (lockErr bool, sources []string, err error) {
 	for _, e := range snap.entries {
 		rel := e.path
 		if root != "." {
@@ -309,22 +415,22 @@ func fillWorkspace(ws *toolexec.Workspace, snap Snapshot, root string, tc *Toolc
 			sources = append(sources, requiredSources(e.path, e.data)...)
 		}
 		if err := ws.WriteFile(rel, e.data); err != nil {
-			return false, fmt.Errorf("validate: workspace: %w", err)
+			return false, nil, fmt.Errorf("validate: workspace: %w", err)
 		}
 	}
 	slices.Sort(sources)
 	sources = slices.Compact(sources)
 	if len(sources) == 0 || tc == nil {
-		return false, nil
+		return false, sources, nil
 	}
 	lock, lerr := tc.ProviderLockFile(sources...)
 	if lerr != nil {
-		return true, nil //nolint:nilerr // a provider outside the lock is a finding of the init stage, not a fault of the chain
+		return true, sources, nil //nolint:nilerr // a provider outside the lock is a finding of the init stage, not a fault of the chain
 	}
 	if err := ws.WriteFile(".terraform.lock.hcl", lock); err != nil {
-		return false, fmt.Errorf("validate: workspace: %w", err)
+		return false, nil, fmt.Errorf("validate: workspace: %w", err)
 	}
-	return false, nil
+	return false, sources, nil
 }
 
 // requiredSources returns the registry sources of the required_providers of
@@ -381,7 +487,7 @@ func (rr rootRun) run(tool string, args, env []string, writeData bool, okCodes [
 	case !slices.Contains(okCodes, res.ExitCode):
 		return stageOutcome{findings: []loopsdomain.Finding{toolFinding(CodeToolFailed, tool, "exit code outside the table of the tool")}, failed: true}
 	case source == "":
-		return stageOutcome{code: res.ExitCode}
+		return stageOutcome{code: res.ExitCode, stdout: res.Stdout}
 	}
 	f, perr := parseRaw(source, res.Stdout)
 	if perr != nil {
