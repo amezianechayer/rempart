@@ -2,6 +2,16 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 5b, P7 retirée (Claude Code)
+
+- **Livré** : concordance SMT et `reach` vérifiée ; P7 retirée de M3P par décision humaine.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/verify/ -run '^TestSMTAgreesWithReach$' -v` | PASS, 212 modèles, 38 s |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 5a (Claude Code)
 
 - **Livré** : corpus de `reach` en JSON, encodage SMT de `reach`.

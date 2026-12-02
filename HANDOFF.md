@@ -16,7 +16,9 @@
 - **Cycle 3b fait** (Claude Code) : `TestLoweringMonotone`, `TestIaCInternetImpliesFormalSource`.
 - **Cycle 4 fait** (Claude Code) : portées SMT, `BV128`, noms réservés (jw), `Obligation.WithValues`, valeurs par `check-sat` dans l'adaptateur, (jy). Obligations de P1 restantes dans P2 : aucune (seules (js) avant M4 et (ju) avant D2 restent ouvertes).
 - **Cycle 5a fait** (Claude Code) : corpus de `reach` en JSON, `encodeNetwork` (voir STATUS).
-- **Prochaine action : cycle 5b** : `TestSMTAgreesWithReach` (intégration, isolation exigée, vrai Z3) sur les modèles de `internal/graph/reach/testdata/models`, `FromGraph` des graphes de référence et de `internal/design/testdata`, et 200 tirages d'un générateur recopié de l'oracle de `reach` : pour chaque nœud, exposition directe SMT ⇔ saut `internet` vers le nœud dans `reach.Compute`, transitive ⇔ nœud dans `FromInternet` ; `ErrGraphTooLarge` ⇔ contrôle de borne `sat`. Puis `verify.Compile`.
+- **Cycle 5b fait** (Claude Code) : `TestSMTAgreesWithReach`, 212 modèles concordent.
+- **Décision humaine (2026-12-02) : P7 (MCP) retirée de M3P.** Ne pas la commencer.
+- **Prochaine action : cycle 6** du plan : `verify.Compile`, `NewEngine`, `Engine.Verify`, statuts (D8, `TestStatusMapping`, deux formes du délai), anti-vacuité, couverture (restrictif : `UNSUPPORTED` sans solveur ; additif : `VIOLATED` prouvé conservé, sinon `UNSUPPORTED`), contre-exemples en adresses (affectation des atomes puis `reach.Compute(Under(...))`), scénarios 01, 02, 14 (`internal/verify/testdata/scenarios/`), `TestSMTAgreesWithReachOnPlans`, `TestOpenRuleNeverVerifies`, `docs/architecture/FORMAL_MODEL.md` et `MODEL_LIMITATIONS.md` (limites relevées aux cycles 1b, 3a, 5a). Puis revue sécurité et acceptation de P2a.
 
 ## Contexte et découpage de la tâche
 

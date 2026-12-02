@@ -33,7 +33,7 @@
 
 | Jalon | Contenu |
 |---|---|
-| **M3P P1 à P7** | Z3 dans le verrou et `internal/verify/smt` ; modèle formel (invariants, transition, anti-vacuité, concordance avec `reach`) ; attestation RPA signée et vérificateur ; autorisation (modes, usage unique, break-glass) ; exécuteur de confiance (adaptateur factice) ; CLI et `make pci-demo` ; MCP minimal |
+| **M3P P1 à P7** | Z3 dans le verrou et `internal/verify/smt` ; modèle formel (invariants, transition, anti-vacuité, concordance avec `reach`) ; attestation RPA signée et vérificateur ; autorisation (modes, usage unique, break-glass) ; exécuteur de confiance (adaptateur factice) ; CLI et `make pci-demo` ; MCP minimal retiré par décision humaine du 2026-12-02 (P7 non faite) |
 | M3-T04 à T09 | Modules OpenTofu (réseau, cluster), `iacgen`, équivalence graphe et plan, boucle L3, evals IaC. Dettes à solder avant T04 : D16 (exceptions centrales), étage `test` du mode module |
 | M4 | Plan, preuves (journal chaîné, RPA au cœur), runner réel en sandbox, application, retour arrière, commentaires de PR, premier adaptateur PostgreSQL (autorisations) |
 | M5 | Inventaire en lecture seule, graphe réel, permissions effectives, chemins d'attaque ; IAM formel étendu ; sous-ensemble Azure |
