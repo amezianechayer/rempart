@@ -17,6 +17,7 @@
    - Les agents n'ont aucun pouvoir d'écriture, de signature ni d'approbation.
    - Une seule définition de chaque propriété de sécurité.
 3. **Commandes make** : `iac-tools` (Z3 à partir de P1) et `pci-demo` (à partir de P6).
+4. **Reprise par un autre agent** : section ajoutée (demande de l'humain du 2026-12-02). `AGENTS.md`, `HANDOFF.md`, `ROADMAP.md` et `PROGRESS.md` sont mis à jour à chaque fin de tâche avec `docs/STATUS.md`, qui fait foi ; commit et push à chaque point cohérent.
 
 ## Ce qui ne change pas
 

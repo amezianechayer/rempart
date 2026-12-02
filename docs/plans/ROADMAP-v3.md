@@ -51,9 +51,8 @@
    - accepter ou amender l'ADR 0017 et cette roadmap ;
    - appliquer la proposition 0015 (`CLAUDE.md`) ;
    - répondre aux questions de l'ADR.
-2. **M3P**, P1 à P7, une tâche à la fois. Chacune se clôt par `security-reviewer` PASS et `acceptance-verifier` PASS, puis attend l'humain.
+2. **M3P**, P1 à P7, une tâche à la fois. Chacune se clôt par `security-reviewer` PASS et `acceptance-verifier` PASS, puis attend l'humain. Le constat haut parqué (`docs/plans/wip/`) est soldé **avant P2**, qui remanie `internal/policy/iac.go` (ADR 0017, Q8).
 3. **Dettes avant M3-T04** :
-   - le constat haut parqué (`docs/plans/wip/`) ;
    - D16 (exceptions centrales) ;
    - l'étage `test` du mode module.
 4. **M3-T04 à T09** (plan de T04 prêt), puis M4 amendé.
