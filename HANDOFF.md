@@ -18,6 +18,7 @@
 - **Cycle 5a fait** (Claude Code) : corpus de `reach` en JSON, `encodeNetwork` (voir STATUS).
 - **Cycle 5b fait** (Claude Code) : `TestSMTAgreesWithReach`, 212 modèles concordent.
 - **Décision humaine (2026-12-02) : P7 (MCP) retirée de M3P.** Ne pas la commencer.
+- **Décision humaine (2026-12-02) : méthode allégée** jusqu'à la clôture de M3P (voir `AGENTS.md`, section « Revues indépendantes ») : ni `architect` ni `acceptance-verifier` par tâche, cycles plus gros, revue sécurité par tâche maintenue.
 - **Prochaine action : cycle 6** du plan : `verify.Compile`, `NewEngine`, `Engine.Verify`, statuts (D8, `TestStatusMapping`, deux formes du délai), anti-vacuité, couverture (restrictif : `UNSUPPORTED` sans solveur ; additif : `VIOLATED` prouvé conservé, sinon `UNSUPPORTED`), contre-exemples en adresses (affectation des atomes puis `reach.Compute(Under(...))`), scénarios 01, 02, 14 (`internal/verify/testdata/scenarios/`), `TestSMTAgreesWithReachOnPlans`, `TestOpenRuleNeverVerifies`, `docs/architecture/FORMAL_MODEL.md` et `MODEL_LIMITATIONS.md` (limites relevées aux cycles 1b, 3a, 5a). Puis revue sécurité et acceptation de P2a.
 
 ## Contexte et découpage de la tâche

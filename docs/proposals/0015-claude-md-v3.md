@@ -19,9 +19,11 @@
 3. **Commandes make** : `iac-tools` (Z3 à partir de P1) et `pci-demo` (à partir de P6).
 4. **Reprise par un autre agent** : section ajoutée (demande de l'humain du 2026-12-02). `AGENTS.md`, `HANDOFF.md`, `ROADMAP.md` et `PROGRESS.md` sont mis à jour à chaque fin de tâche avec `docs/STATUS.md`, qui fait foi ; commit et push à chaque point cohérent.
 
+5. **Méthode allégée** (décision humaine du 2026-12-02, après la rédaction du correctif) : jusqu'à la clôture de M3P, pas de plan d'`architect` par tâche (l'ADR 0017 sert de plan) et pas d'`acceptance-verifier` par tâche (critères exécutés et consignés par l'agent, un seul `acceptance-verifier` à la clôture de M3P) ; la revue `security-reviewer` par tâche reste. À ajouter à la ligne « Subagents » au moment d'appliquer le correctif : « En M3P (décision du 2026-12-02) : `architect` et `acceptance-verifier` par tâche remplacés par l'ADR 0017 et par les critères exécutés par l'agent ; `acceptance-verifier` à la clôture du jalon. »
+
 ## Ce qui ne change pas
 
-Le harnais, les phases TDD, les subagents, le protocole `/task` et `/milestone`, le style, le trailer des commits.
+Le harnais, les phases TDD, la revue sécurité par tâche, le protocole `/milestone`, le style, le trailer des commits.
 
 ## Appliquer
 

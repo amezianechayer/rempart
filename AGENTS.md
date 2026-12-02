@@ -67,7 +67,14 @@ Sous Claude Code, des hooks imposent ces règles mécaniquement. **Sous Codex, a
 
 ### Revues indépendantes : à dire honnêtement
 
-Sous Claude Code, chaque tâche sensible (identifiants, multi-tenant, exécution de commandes, LLM, données cloud, politiques, IaC, apply, preuves, vérification formelle, signature, autorisation) se clôt par un `security-reviewer` indépendant (PASS ou BLOCK) et un `acceptance-verifier` (PASS ou FAIL avec preuves).
+Sous Claude Code, chaque tâche sensible (identifiants, multi-tenant, exécution de commandes, LLM, données cloud, politiques, IaC, apply, preuves, vérification formelle, signature, autorisation) se clôt par un `security-reviewer` indépendant (PASS ou BLOCK).
+
+**Méthode allégée (décision humaine du 2026-12-02, pour aller plus vite), jusqu'à la fin de M3P :**
+- pas de plan d'`architect` par tâche : l'ADR 0017 (livrables, tests, critères de « Vérifications exécutables par tâche ») sert de plan ;
+- pas d'`acceptance-verifier` par tâche : l'agent exécute lui-même chaque critère d'acceptation et consigne commande et sortie réelle dans `docs/STATUS.md` ; un seul `acceptance-verifier` à la clôture de M3P ;
+- cycles tests puis impl plus gros : un cycle par groupe cohérent de tests de l'ADR, pas de micro-découpage ;
+- `STATUS`, `HANDOFF`, `PROGRESS` : une ligne dans `STATUS` par commit ; mise à jour complète des trois à la fin de chaque tâche (et avant tout arrêt).
+- La revue sécurité par tâche, les phases TDD et `verify-quick` vert avant tout commit restent obligatoires.
 
 **Sous Codex, ces subagents n'existent pas.**
 - Ne marque jamais une tâche « revue PASS » ou « acceptée ».
