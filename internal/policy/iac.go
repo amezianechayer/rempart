@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -224,7 +225,13 @@ func NewIaCInput(p plan.Plan, c IaCContext) (IaCInput, error) {
 		}
 		in.Resources = append(in.Resources, out)
 	}
-	inheritAttachedPolicies(in.Resources)
+	unknownARN := map[string]bool{}
+	for _, r := range p.Resources {
+		if r.Type == "aws_iam_role_policy_attachment" && unknownAt(r, "policy_arn") {
+			unknownARN[r.Address] = true
+		}
+	}
+	inheritAttachedPolicies(in.Resources, unknownARN)
 	markInternet(in.Resources)
 	return in, nil
 }
@@ -510,7 +517,7 @@ func awsInstance(r plan.Resource, o *IaCResource) {
 // any action, an Allow on any resource. A document unknown or unreadable is
 // both (least safe).
 func policyWildcards(doc string, known bool) (anyAction, anyResource bool) {
-	if !known {
+	if !known || duplicateKeys(doc) {
 		return true, true
 	}
 	// Exact keys (review of M3-T03b): Go decodes struct fields without case,
@@ -580,6 +587,58 @@ func awsIAMRole(r plan.Resource, o *IaCResource) {
 	o.AllowAnyAction, o.AllowAnyResource = b(anyA), b(anyR)
 }
 
+// duplicateKeys reports whether a JSON document repeats a key in one of its
+// objects, at any level: the pack and the cloud service could read different
+// occurrences (second pass of the review of M3-T03b). A document that does
+// not decode counts as repeating.
+func duplicateKeys(doc string) bool {
+	type frame struct {
+		obj       bool
+		keys      map[string]bool
+		expectKey bool
+	}
+	dec := json.NewDecoder(strings.NewReader(doc))
+	var stack []*frame
+	valueDone := func() {
+		if len(stack) > 0 && stack[len(stack)-1].obj {
+			stack[len(stack)-1].expectKey = true
+		}
+	}
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return len(stack) != 0
+		}
+		if err != nil {
+			return true
+		}
+		if n := len(stack); n > 0 && stack[n-1].obj && stack[n-1].expectKey {
+			if d, ok := tok.(json.Delim); ok && d == '}' {
+				stack = stack[:n-1]
+				valueDone()
+				continue
+			}
+			k, ok := tok.(string)
+			if !ok || stack[n-1].keys[k] {
+				return true
+			}
+			stack[n-1].keys[k], stack[n-1].expectKey = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &frame{obj: true, keys: map[string]bool{}, expectKey: true})
+			continue
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+			continue
+		case json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+		valueDone()
+	}
+}
+
 // statementKeys are the keys of a statement of an IAM policy document.
 var statementKeys = []string{"Sid", "Effect", "Principal", "NotPrincipal", "Action", "NotAction", "Resource", "NotResource", "Condition"}
 
@@ -616,14 +675,16 @@ func azureRoleAssignment(r plan.Resource, o *IaCResource) {
 
 // inheritAttachedPolicies gives an attachment whose policy_arn references
 // exactly one aws_iam_policy of the plan the facts of that policy.
-func inheritAttachedPolicies(rs []IaCResource) {
+// Only an ARN unknown at plan time is inherited: a known ARN keeps the
+// verdict of the closed list (second pass of the review of M3-T03b).
+func inheritAttachedPolicies(rs []IaCResource, unknownARN map[string]bool) {
 	byAddr := map[string]IaCResource{}
 	for _, r := range rs {
 		byAddr[r.Address] = r
 	}
 	for i, r := range rs {
 		refs := r.Refs["policy_arn"]
-		if r.Type != "aws_iam_role_policy_attachment" || len(refs) != 1 {
+		if r.Type != "aws_iam_role_policy_attachment" || len(refs) != 1 || !unknownARN[r.Address] {
 			continue
 		}
 		if p, ok := byAddr[refs[0]]; ok && p.Type == "aws_iam_policy" && p.AllowAnyAction != nil && p.AllowAnyResource != nil {
@@ -680,7 +741,11 @@ func azurePorts(m map[string]any) [][2]int {
 // azureRule reads an inbound rule; a direction or an access unknown at plan
 // time is Inbound and Allow (review of M3-T03b, least safe).
 func azureRule(m map[string]any, directionUnknown, accessUnknown bool) []IngressRule {
-	if (m["direction"] != "Inbound" && !directionUnknown) || (m["access"] != "Allow" && !accessUnknown) {
+	// Only a known Outbound or a known Deny drops the rule, in any case
+	// (second pass of the review of M3-T03b).
+	dir, _ := m["direction"].(string)
+	access, _ := m["access"].(string)
+	if (!directionUnknown && strings.EqualFold(dir, "Outbound")) || (!accessUnknown && strings.EqualFold(access, "Deny")) {
 		return nil
 	}
 	src := stringsIn(m["source_address_prefix"])
@@ -838,6 +903,11 @@ func (in IaCInput) Check() error {
 				return iacErr("fact outside the kind of the resource")
 			}
 		}
+	}
+	// The fact internet is recomputed (second pass of the review of
+	// M3-T03b): a forged input never passes this barrier.
+	if !internetConsistent(in.Resources) {
+		return iacErr("internet fact against its sources")
 	}
 	return nil
 }

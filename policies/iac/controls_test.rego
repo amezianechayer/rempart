@@ -19,10 +19,15 @@ test_iac_001_ok_public_narrow if lib.ok("IAC-001", lib.patch("aws_security_group
 
 test_iac_001_ko_ipv6 if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["::/0"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": true}]}))
 
-test_iac_001_ko_rule if lib.ko("IAC-001", lib.plus(lib.res(
-	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
-	{"refs": {"security_group_id": ["aws_security_group.app"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 0, "to_port": 65535, "protocol": "all", "internet": true}]},
-)))
+# The rule opens the group app to the Internet: every ingress rule of the
+# group carries the fact (second pass of the review of M3-T03b).
+test_iac_001_ko_rule if {
+	inp := lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["10.0.0.0/16"], "from_port": 8080, "to_port": 8080, "protocol": "tcp", "internet": true}]})
+	lib.ko("IAC-001", object.union(inp, {"resources": array.concat(inp.resources, [lib.res(
+		"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
+		{"refs": {"security_group_id": ["aws_security_group.app"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 0, "to_port": 65535, "protocol": "all", "internet": true}]},
+	)])}))
+}
 
 test_iac_001_ok_rule_of_lb if lib.ok("IAC-001", lib.plus(lib.res(
 	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
