@@ -2,6 +2,16 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 3b (Claude Code)
+
+- **Livré** : deux tests de propriété de l'abaissement.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/verify/ -run 'TestLoweringMonotone\|TestIaCInternetImpliesFormalSource' -rapid.checks=2000 -v` | 2 PASS |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 3a (Claude Code)
 
 - **Livré** : abaissement réseau N1 à N4, couverture, plages privées partagées.

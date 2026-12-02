@@ -13,7 +13,8 @@
 - **Cycle 1b fait** (Claude Code) : `plan.Transition`, faits réseau typés à cinq statuts avec provenance, table de classement `TypeClassOf`, `policy.IaCTypes()`. Détail, hypothèse sur les références de configuration et écart au plan (pas de `Facts` par ressource) dans `docs/STATUS.md`.
 - **Cycle 2 fait** (Claude Code) : schéma des invariants, `verify.LoadInvariants`, empreintes, cibles collantes, fuzz. Forme canonique provisoire à remplacer par celle de P3 (voir STATUS).
 - **Cycle 3a fait** (Claude Code) : `verify.LowerNetwork`, `Network.Concrete`, `Network.Under`, couverture, plages privées partagées dans `internal/plan`. Détail et limites dans `docs/STATUS.md`.
-- **Prochaine action : cycle 3b** : `TestLoweringMonotone` (rapid : générer des instantanés, vérifier que passer un atome à vrai ou ajouter une règle ouverte n'ôte aucun saut de `reach.Compute(n.Under(...))`) et `TestIaCInternetImpliesFormalSource` (sur des plans où une règle `internet: true` d'`IaCInput` protège une instance publique routée, l'abaissement a une règle depuis `internet` dont les sources contiennent ses préfixes publics). Puis cycle 4 (grammaire SMT, (jw), (jy)).
+- **Cycle 3b fait** (Claude Code) : `TestLoweringMonotone`, `TestIaCInternetImpliesFormalSource`.
+- **Prochaine action : cycle 4** du plan : grammaire SMT (`Script.Push`, `Script.Pop`, `BV128`, équilibre des portées), obligation (jw) (identifiants générés `n<k>`, `a<k>`, `r<k>`, indices attribués après tri, jamais composés du texte du plan), lecture des témoins par seconde exécution aux positions `sat` dans une obligation à plusieurs portées, obligation (jy) (`TestVerifyNoCloud` fondé sur `go list -deps -json`, `net` et `net/http` interdits hors chemin par `internal/validate`, `net/netip` admis).
 
 ## Contexte et découpage de la tâche
 
