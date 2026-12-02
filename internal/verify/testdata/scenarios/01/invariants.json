@@ -1,0 +1,39 @@
+{
+ "schema_version": "1",
+ "tenant_id": "acme",
+ "invariants": [
+  {
+   "id": "INV-NET-001",
+   "version": 1,
+   "kind": "no_reach",
+   "status": "approved",
+   "params": {
+    "targets": {
+     "types": [
+      "aws_db_instance"
+     ]
+    },
+    "paths": [
+     "direct"
+    ]
+   }
+  },
+  {
+   "id": "INV-NET-002",
+   "version": 1,
+   "kind": "no_reach",
+   "status": "approved",
+   "params": {
+    "targets": {
+     "tag": {
+      "key": "tier",
+      "value": "data"
+     }
+    },
+    "paths": [
+     "direct"
+    ]
+   }
+  }
+ ]
+}

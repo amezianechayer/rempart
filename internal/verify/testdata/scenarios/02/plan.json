@@ -1,0 +1,747 @@
+{
+ "format_version": "1.2",
+ "prior_state": {
+  "format_version": "1.0",
+  "terraform_version": "1.13.2",
+  "values": {
+   "root_module": {
+    "resources": [
+     {
+      "address": "aws_db_instance.orders",
+      "mode": "managed",
+      "name": "orders",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_db_instance",
+      "values": {
+       "db_subnet_group_name": "db-subnets",
+       "id": "db-1",
+       "publicly_accessible": false,
+       "storage_encrypted": true,
+       "tags": {
+        "tier": "data"
+       },
+       "vpc_security_group_ids": [
+        "sg-db"
+       ]
+      }
+     },
+     {
+      "address": "aws_db_subnet_group.db",
+      "mode": "managed",
+      "name": "db",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_db_subnet_group",
+      "values": {
+       "id": "db-subnets",
+       "name": "db-subnets",
+       "subnet_ids": [
+        "subnet-pa",
+        "subnet-pb"
+       ]
+      }
+     },
+     {
+      "address": "aws_instance.web",
+      "mode": "managed",
+      "name": "web",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_instance",
+      "values": {
+       "associate_public_ip_address": true,
+       "id": "i-web",
+       "subnet_id": "subnet-pub",
+       "vpc_security_group_ids": [
+        "sg-web"
+       ]
+      }
+     },
+     {
+      "address": "aws_internet_gateway.gw",
+      "mode": "managed",
+      "name": "gw",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_internet_gateway",
+      "values": {
+       "id": "igw-1",
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_route_table.private",
+      "mode": "managed",
+      "name": "private",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_route_table",
+      "values": {
+       "id": "rtb-priv",
+       "route": [],
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_route_table.public",
+      "mode": "managed",
+      "name": "public",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_route_table",
+      "values": {
+       "id": "rtb-pub",
+       "route": [
+        {
+         "cidr_block": "0.0.0.0/0",
+         "gateway_id": "igw-1",
+         "ipv6_cidr_block": ""
+        }
+       ],
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_route_table_association.private_a",
+      "mode": "managed",
+      "name": "private_a",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_route_table_association",
+      "values": {
+       "id": "rtbassoc-2",
+       "route_table_id": "rtb-priv",
+       "subnet_id": "subnet-pa"
+      }
+     },
+     {
+      "address": "aws_route_table_association.private_b",
+      "mode": "managed",
+      "name": "private_b",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_route_table_association",
+      "values": {
+       "id": "rtbassoc-3",
+       "route_table_id": "rtb-priv",
+       "subnet_id": "subnet-pb"
+      }
+     },
+     {
+      "address": "aws_route_table_association.public",
+      "mode": "managed",
+      "name": "public",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_route_table_association",
+      "values": {
+       "id": "rtbassoc-1",
+       "route_table_id": "rtb-pub",
+       "subnet_id": "subnet-pub"
+      }
+     },
+     {
+      "address": "aws_security_group.db",
+      "mode": "managed",
+      "name": "db",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_security_group",
+      "values": {
+       "id": "sg-db",
+       "ingress": [
+        {
+         "cidr_blocks": [],
+         "description": "",
+         "from_port": 5432,
+         "ipv6_cidr_blocks": [],
+         "prefix_list_ids": [],
+         "protocol": "tcp",
+         "security_groups": [
+          "sg-web"
+         ],
+         "self": false,
+         "to_port": 5432
+        }
+       ],
+       "name": "db",
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_security_group.web",
+      "mode": "managed",
+      "name": "web",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_security_group",
+      "values": {
+       "id": "sg-web",
+       "ingress": [
+        {
+         "cidr_blocks": [
+          "0.0.0.0/0"
+         ],
+         "description": "",
+         "from_port": 443,
+         "ipv6_cidr_blocks": [],
+         "prefix_list_ids": [],
+         "protocol": "tcp",
+         "security_groups": [],
+         "self": false,
+         "to_port": 443
+        }
+       ],
+       "name": "web",
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_subnet.private_a",
+      "mode": "managed",
+      "name": "private_a",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_subnet",
+      "values": {
+       "cidr_block": "10.0.10.0/24",
+       "id": "subnet-pa",
+       "map_public_ip_on_launch": false,
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_subnet.private_b",
+      "mode": "managed",
+      "name": "private_b",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_subnet",
+      "values": {
+       "cidr_block": "10.0.11.0/24",
+       "id": "subnet-pb",
+       "map_public_ip_on_launch": false,
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_subnet.public",
+      "mode": "managed",
+      "name": "public",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_subnet",
+      "values": {
+       "cidr_block": "10.0.0.0/24",
+       "id": "subnet-pub",
+       "map_public_ip_on_launch": false,
+       "vpc_id": "vpc-1"
+      }
+     },
+     {
+      "address": "aws_vpc.main",
+      "mode": "managed",
+      "name": "main",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_vpc",
+      "values": {
+       "cidr_block": "10.0.0.0/16",
+       "id": "vpc-1",
+       "main_route_table_id": "rtb-main",
+       "tags": {
+        "env": "prod"
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "aws_db_instance.orders",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "db_subnet_group_name": "db-subnets",
+     "id": "db-1",
+     "publicly_accessible": true,
+     "storage_encrypted": true,
+     "tags": {
+      "tier": "data"
+     },
+     "vpc_security_group_ids": [
+      "sg-db"
+     ]
+    },
+    "after_unknown": {},
+    "before": {
+     "db_subnet_group_name": "db-subnets",
+     "id": "db-1",
+     "publicly_accessible": false,
+     "storage_encrypted": true,
+     "tags": {
+      "tier": "data"
+     },
+     "vpc_security_group_ids": [
+      "sg-db"
+     ]
+    }
+   },
+   "mode": "managed",
+   "name": "orders",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_db_instance"
+  },
+  {
+   "address": "aws_db_subnet_group.db",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "id": "db-subnets",
+     "name": "db-subnets",
+     "subnet_ids": [
+      "subnet-pa",
+      "subnet-pb",
+      "subnet-pub"
+     ]
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "db-subnets",
+     "name": "db-subnets",
+     "subnet_ids": [
+      "subnet-pa",
+      "subnet-pb"
+     ]
+    }
+   },
+   "mode": "managed",
+   "name": "db",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_db_subnet_group"
+  },
+  {
+   "address": "aws_instance.web",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "associate_public_ip_address": true,
+     "id": "i-web",
+     "subnet_id": "subnet-pub",
+     "vpc_security_group_ids": [
+      "sg-web"
+     ]
+    },
+    "after_unknown": {},
+    "before": {
+     "associate_public_ip_address": true,
+     "id": "i-web",
+     "subnet_id": "subnet-pub",
+     "vpc_security_group_ids": [
+      "sg-web"
+     ]
+    }
+   },
+   "mode": "managed",
+   "name": "web",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_instance"
+  },
+  {
+   "address": "aws_internet_gateway.gw",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "igw-1",
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "igw-1",
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "gw",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_internet_gateway"
+  },
+  {
+   "address": "aws_route_table.private",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "rtb-priv",
+     "route": [],
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "rtb-priv",
+     "route": [],
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "private",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_route_table"
+  },
+  {
+   "address": "aws_route_table.public",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "rtb-pub",
+     "route": [
+      {
+       "cidr_block": "0.0.0.0/0",
+       "gateway_id": "igw-1",
+       "ipv6_cidr_block": ""
+      }
+     ],
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "rtb-pub",
+     "route": [
+      {
+       "cidr_block": "0.0.0.0/0",
+       "gateway_id": "igw-1",
+       "ipv6_cidr_block": ""
+      }
+     ],
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "public",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_route_table"
+  },
+  {
+   "address": "aws_route_table_association.private_a",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "rtbassoc-2",
+     "route_table_id": "rtb-priv",
+     "subnet_id": "subnet-pa"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "rtbassoc-2",
+     "route_table_id": "rtb-priv",
+     "subnet_id": "subnet-pa"
+    }
+   },
+   "mode": "managed",
+   "name": "private_a",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_route_table_association"
+  },
+  {
+   "address": "aws_route_table_association.private_b",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "rtbassoc-3",
+     "route_table_id": "rtb-priv",
+     "subnet_id": "subnet-pb"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "rtbassoc-3",
+     "route_table_id": "rtb-priv",
+     "subnet_id": "subnet-pb"
+    }
+   },
+   "mode": "managed",
+   "name": "private_b",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_route_table_association"
+  },
+  {
+   "address": "aws_route_table_association.public",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "rtbassoc-1",
+     "route_table_id": "rtb-pub",
+     "subnet_id": "subnet-pub"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "rtbassoc-1",
+     "route_table_id": "rtb-pub",
+     "subnet_id": "subnet-pub"
+    }
+   },
+   "mode": "managed",
+   "name": "public",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_route_table_association"
+  },
+  {
+   "address": "aws_security_group.db",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "id": "sg-db",
+     "ingress": [
+      {
+       "cidr_blocks": [],
+       "description": "",
+       "from_port": 5432,
+       "ipv6_cidr_blocks": [],
+       "prefix_list_ids": [],
+       "protocol": "tcp",
+       "security_groups": [
+        "sg-web"
+       ],
+       "self": false,
+       "to_port": 5432
+      },
+      {
+       "cidr_blocks": [
+        "0.0.0.0/0"
+       ],
+       "description": "",
+       "from_port": 5432,
+       "ipv6_cidr_blocks": [],
+       "prefix_list_ids": [],
+       "protocol": "tcp",
+       "security_groups": [],
+       "self": false,
+       "to_port": 5432
+      }
+     ],
+     "name": "db",
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "sg-db",
+     "ingress": [
+      {
+       "cidr_blocks": [],
+       "description": "",
+       "from_port": 5432,
+       "ipv6_cidr_blocks": [],
+       "prefix_list_ids": [],
+       "protocol": "tcp",
+       "security_groups": [
+        "sg-web"
+       ],
+       "self": false,
+       "to_port": 5432
+      }
+     ],
+     "name": "db",
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "db",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_security_group"
+  },
+  {
+   "address": "aws_security_group.web",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "id": "sg-web",
+     "ingress": [
+      {
+       "cidr_blocks": [
+        "0.0.0.0/0"
+       ],
+       "description": "",
+       "from_port": 443,
+       "ipv6_cidr_blocks": [],
+       "prefix_list_ids": [],
+       "protocol": "tcp",
+       "security_groups": [],
+       "self": false,
+       "to_port": 443
+      }
+     ],
+     "name": "web",
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "id": "sg-web",
+     "ingress": [
+      {
+       "cidr_blocks": [
+        "0.0.0.0/0"
+       ],
+       "description": "",
+       "from_port": 443,
+       "ipv6_cidr_blocks": [],
+       "prefix_list_ids": [],
+       "protocol": "tcp",
+       "security_groups": [],
+       "self": false,
+       "to_port": 443
+      }
+     ],
+     "name": "web",
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "web",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_security_group"
+  },
+  {
+   "address": "aws_subnet.private_a",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "cidr_block": "10.0.10.0/24",
+     "id": "subnet-pa",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "cidr_block": "10.0.10.0/24",
+     "id": "subnet-pa",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "private_a",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_subnet"
+  },
+  {
+   "address": "aws_subnet.private_b",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "cidr_block": "10.0.11.0/24",
+     "id": "subnet-pb",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "cidr_block": "10.0.11.0/24",
+     "id": "subnet-pb",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "private_b",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_subnet"
+  },
+  {
+   "address": "aws_subnet.public",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "cidr_block": "10.0.0.0/24",
+     "id": "subnet-pub",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    },
+    "after_unknown": {},
+    "before": {
+     "cidr_block": "10.0.0.0/24",
+     "id": "subnet-pub",
+     "map_public_ip_on_launch": false,
+     "vpc_id": "vpc-1"
+    }
+   },
+   "mode": "managed",
+   "name": "public",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_subnet"
+  },
+  {
+   "address": "aws_vpc.main",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "cidr_block": "10.0.0.0/16",
+     "id": "vpc-1",
+     "main_route_table_id": "rtb-main",
+     "tags": {
+      "env": "prod"
+     }
+    },
+    "after_unknown": {},
+    "before": {
+     "cidr_block": "10.0.0.0/16",
+     "id": "vpc-1",
+     "main_route_table_id": "rtb-main",
+     "tags": {
+      "env": "prod"
+     }
+    }
+   },
+   "mode": "managed",
+   "name": "main",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_vpc"
+  }
+ ],
+ "terraform_version": "1.13.2"
+}
