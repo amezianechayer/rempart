@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -287,4 +288,230 @@ func TestIaCEvaluate(t *testing.T) {
 	if _, err := e.EvaluateIaC(context.Background(), bad); err == nil {
 		t.Error("EvaluateIaC on an input whose kind contradicts its type: want an error")
 	}
+}
+
+// planOf builds a synthetic plan whose extraction gives the facts of in
+// (obligation (hp), review of M3-T03b): each fact of a resource becomes the
+// attribute its extractor reads; the references are the refs of the input.
+func planOf(t *testing.T, in policy.IaCInput) plan.Plan {
+	t.Helper()
+	p := plan.Plan{FormatVersion: "1.2"}
+	doc := func(anyAction, anyResource bool) string {
+		action, resource := `"s3:GetObject"`, `"arn:aws:s3:::b/*"`
+		if anyAction {
+			action = `"*"`
+		}
+		if anyResource {
+			resource = `"*"`
+		}
+		return `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":` + action + `,"Resource":` + resource + `}]}`
+	}
+	val := func(b *bool) bool { return b != nil && *b }
+	for _, r := range in.Resources {
+		after := map[string]any{}
+		if r.Taggable {
+			tags := map[string]any{}
+			for _, k := range r.TagKeys {
+				tags[k] = "v"
+			}
+			after["tags"] = tags
+		}
+		rules := func(v6 bool) []any {
+			var out []any
+			for _, i := range r.Ingress {
+				var v4s, v6s []any
+				for _, c := range i.CIDRs {
+					if strings.Contains(c, ":") {
+						v6s = append(v6s, c)
+					} else {
+						v4s = append(v4s, c)
+					}
+				}
+				proto := i.Protocol
+				if proto == "all" {
+					proto = "-1"
+				}
+				m := map[string]any{"cidr_blocks": v4s, "from_port": json.Number(strconv.Itoa(i.FromPort)), "to_port": json.Number(strconv.Itoa(i.ToPort)), "protocol": proto}
+				if v6 {
+					m["ipv6_cidr_blocks"] = v6s
+				}
+				out = append(out, m)
+			}
+			return out
+		}
+		switch r.Type {
+		case "aws_security_group":
+			after["ingress"] = rules(true)
+		case "aws_vpc_security_group_ingress_rule":
+			if len(r.Ingress) == 1 && len(r.Ingress[0].CIDRs) == 1 {
+				i := r.Ingress[0]
+				key := "cidr_ipv4"
+				if strings.Contains(i.CIDRs[0], ":") {
+					key = "cidr_ipv6"
+				}
+				proto := i.Protocol
+				if proto == "all" {
+					proto = "-1"
+				}
+				after[key], after["from_port"], after["to_port"], after["ip_protocol"] = i.CIDRs[0], json.Number(strconv.Itoa(i.FromPort)), json.Number(strconv.Itoa(i.ToPort)), proto
+			}
+		case "azurerm_network_security_rule":
+			if len(r.Ingress) == 1 {
+				i := r.Ingress[0]
+				var src []any
+				for _, c := range i.CIDRs {
+					src = append(src, c)
+				}
+				after["direction"], after["access"], after["source_address_prefixes"] = "Inbound", "Allow", src
+				after["destination_port_range"] = strconv.Itoa(i.FromPort) + "-" + strconv.Itoa(i.ToPort)
+				after["protocol"] = map[string]string{"tcp": "Tcp", "udp": "Udp", "icmp": "Icmp", "all": "*"}[i.Protocol]
+			}
+		case "aws_kms_key":
+			after["enable_key_rotation"] = val(r.KeyRotation)
+		case "aws_eks_cluster":
+			cidrs := []any{}
+			for _, c := range r.PublicCIDRs {
+				cidrs = append(cidrs, c)
+			}
+			after["vpc_config"] = []any{map[string]any{"endpoint_public_access": val(r.PublicEndpoint), "public_access_cidrs": cidrs}}
+			if val(r.AuditLog) {
+				after["enabled_cluster_log_types"] = []any{"audit"}
+			}
+		case "aws_iam_policy":
+			after["policy"] = doc(val(r.AllowAnyAction), val(r.AllowAnyResource))
+		case "aws_iam_role":
+			after["inline_policy"] = []any{map[string]any{"policy": doc(val(r.AllowAnyAction), val(r.AllowAnyResource))}}
+			after["managed_policy_arns"] = []any{}
+		case "aws_iam_role_policy_attachment":
+			arn := "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
+			if val(r.AllowAnyAction) || val(r.AllowAnyResource) {
+				arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+			}
+			after["policy_arn"] = arn
+		case "aws_instance":
+			after["associate_public_ip_address"] = val(r.PublicIP)
+			after["root_block_device"] = []any{map[string]any{"encrypted": val(r.Encrypted)}}
+		case "aws_ebs_volume":
+			after["encrypted"] = val(r.Encrypted)
+		case "azurerm_kubernetes_cluster":
+			after["local_account_disabled"] = val(r.LocalAccountsDisabled)
+			after["private_cluster_enabled"] = !val(r.PublicEndpoint)
+			if len(r.PublicCIDRs) > 0 {
+				cidrs := []any{}
+				for _, c := range r.PublicCIDRs {
+					cidrs = append(cidrs, c)
+				}
+				after["api_server_access_profile"] = []any{map[string]any{"authorized_ip_ranges": cidrs}}
+			}
+		case "azurerm_monitor_diagnostic_setting":
+			if val(r.AuditLog) {
+				after["enabled_log"] = []any{map[string]any{"category": "kube-audit"}}
+			}
+		case "azurerm_network_interface":
+			cfg := map[string]any{"name": "ip"}
+			if val(r.PublicIP) {
+				cfg["public_ip_address_id"] = "/subscriptions/x/publicIPAddresses/ip"
+			}
+			after["ip_configuration"] = []any{cfg}
+		}
+		name := r.Address[strings.LastIndex(r.Address, ".")+1:]
+		p.Resources = append(p.Resources, plan.Resource{
+			Address: r.Address, Mode: plan.ModeManaged, Type: r.Type, Name: name,
+			ProviderName: "registry.opentofu.org/hashicorp/x", Actions: []plan.Action{plan.ActionCreate},
+			After: after, AfterUnknown: map[string]any{}, References: r.Refs,
+		})
+	}
+	return p
+}
+
+// TestIaCRegoCasesRecomputed completes obligation (hp) for the iac pack
+// (review of M3-T03b): the input of every ok and ko case, turned into a
+// synthetic plan and recomputed by NewIaCInput, gives the same verdict
+// through EvaluateIaC: a fact no extractor can produce fails here.
+func TestIaCRegoCasesRecomputed(t *testing.T) {
+	e, err := NewIaC()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := captureIaCCases(t)
+	if len(cases) < 37 {
+		t.Fatalf("%d captured cases, want every case of the iac pack", len(cases))
+	}
+	for _, cc := range cases {
+		var in policy.IaCInput
+		if err := json.Unmarshal(cc.Input, &in); err != nil {
+			t.Fatal(err)
+		}
+		re, err := policy.NewIaCInput(planOf(t, in), in.Context)
+		if err != nil {
+			t.Errorf("%s %s: recomputation refused: %v", cc.Kind, cc.ID, err)
+			continue
+		}
+		fs, err := e.EvaluateIaC(context.Background(), re)
+		if err != nil {
+			t.Fatalf("EvaluateIaC: %v", err)
+		}
+		fired := slices.ContainsFunc(fs, func(f loopsdomain.Finding) bool { return f.Code == cc.ID })
+		if fired != (cc.Kind == "ko") {
+			t.Errorf("%s case of %s: recomputed input fires %v, want %v (a fact no extractor produces)", cc.Kind, cc.ID, fired, cc.Kind == "ko")
+		}
+	}
+}
+
+// captureIaCCases runs every test of the iac pack with lib.ok and lib.ko
+// replaced by functions that print their arguments, and returns the cases.
+func captureIaCCases(t *testing.T) []capturedCase {
+	t.Helper()
+	modules := map[string]*opaast.Module{}
+	var tests []opaast.Ref
+	err := fs.WalkDir(policies.IaC, "iac", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		src, err := fs.ReadFile(policies.IaC, p)
+		if err != nil {
+			return err
+		}
+		m, err := opaast.ParseModuleWithOpts(p, string(src), opaast.ParserOptions{ProcessAnnotation: true, RegoVersion: opaast.RegoV1})
+		if err != nil {
+			return err
+		}
+		modules[p] = m
+		if strings.HasSuffix(p, "_test.rego") && p != "iac/lib_test.rego" {
+			for _, r := range m.Rules {
+				if name := r.Head.Name.String(); testRuleRe.MatchString(name) {
+					tests = append(tests, m.Package.Path.Append(opaast.StringTerm(name)))
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture, err := opaast.ParseModuleWithOpts("capture.rego", captureModule, opaast.ParserOptions{RegoVersion: opaast.RegoV1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules["capture.rego"] = capture
+	c := opaast.NewCompiler().WithEnablePrintStatements(true)
+	if c.Compile(modules); c.Failed() {
+		t.Fatalf("compile: %v", c.Errors)
+	}
+	var out []capturedCase
+	for _, test := range tests {
+		sink := &printSink{}
+		q := test.String() + " with data.rempart.iac_test.lib.ko as data.rempart.capture.capko with data.rempart.iac_test.lib.ok as data.rempart.capture.capok"
+		if _, err := rego.New(rego.Compiler(c), rego.Query(q), rego.EnablePrintStatements(true), rego.PrintHook(sink)).Eval(context.Background()); err != nil {
+			t.Fatalf("eval %s: %v", test, err)
+		}
+		for _, line := range sink.lines {
+			var cc capturedCase
+			if err := json.Unmarshal([]byte(line), &cc); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, cc)
+		}
+	}
+	return out
 }

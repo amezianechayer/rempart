@@ -2,7 +2,10 @@ package rempart.iac.iam
 
 policies contains p if {
 	some p in input.resources
-	p.kind in {"iam_policy", "iam_role"}
+
+	# An attachment carries the facts of the policy it attaches (review of
+	# M3-T03b).
+	p.kind in {"iam_policy", "iam_role", "iam_attachment"}
 }
 
 # METADATA

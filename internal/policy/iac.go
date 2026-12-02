@@ -46,6 +46,10 @@ type IngressRule struct {
 	FromPort int      `json:"from_port"`
 	ToPort   int      `json:"to_port"`
 	Protocol string   `json:"protocol"`
+	// Internet is computed in Go (review of M3-T03b): a public source as
+	// wide as the threshold or wider, or public sources of one group whose
+	// union covers the whole Internet.
+	Internet bool `json:"internet"`
 }
 
 // IaCResource are the facts of one resource. A fact absent from the plan, or
@@ -75,6 +79,7 @@ var (
 	tagKeyRe  = regexp.MustCompile(`^[A-Za-z0-9_.:/=+@-]{1,128}$`)
 	attrRe    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	anyIPv4   = "0.0.0.0/0"
+	anyIPv6   = "::/0"
 )
 
 // extractor turns the facts of one type.
@@ -118,7 +123,7 @@ var extractors = map[string]extractor{
 	"aws_iam_role":                      {kind: "iam_role", cloud: "aws", taggable: true, facts: awsIAMRole},
 	"aws_iam_policy":                    {kind: "iam_policy", cloud: "aws", taggable: true, facts: awsIAMPolicy},
 	"aws_iam_role_policy":               {kind: "iam_policy", cloud: "aws", facts: awsIAMPolicy},
-	"aws_iam_role_policy_attachment":    {kind: "iam_attachment", cloud: "aws"},
+	"aws_iam_role_policy_attachment":    {kind: "iam_attachment", cloud: "aws", facts: awsAttachment},
 	"aws_iam_instance_profile":          {kind: "iam_role", cloud: "aws", taggable: true},
 	"aws_iam_openid_connect_provider":   {kind: "iam_provider", cloud: "aws", taggable: true},
 	"aws_iam_user":                      {kind: "iam_user", cloud: "aws", taggable: true},
@@ -150,7 +155,7 @@ var extractors = map[string]extractor{
 	"azurerm_log_analytics_workspace":                   {kind: "log_group", cloud: "azure", taggable: true},
 	"azurerm_monitor_diagnostic_setting":                {kind: "diagnostic", cloud: "azure", facts: azureDiagnostic},
 	"azurerm_user_assigned_identity":                    {kind: "iam_role", cloud: "azure", taggable: true},
-	"azurerm_role_assignment":                           {kind: "iam_attachment", cloud: "azure"},
+	"azurerm_role_assignment":                           {kind: "iam_attachment", cloud: "azure", facts: azureRoleAssignment},
 	"azurerm_virtual_network_gateway":                   {kind: "vpn", cloud: "azure", taggable: true},
 	"azurerm_local_network_gateway":                     {kind: "vpn", cloud: "azure", taggable: true},
 	"azurerm_virtual_network_gateway_connection":        {kind: "vpn", cloud: "azure", taggable: true},
@@ -219,6 +224,8 @@ func NewIaCInput(p plan.Plan, c IaCContext) (IaCInput, error) {
 		}
 		in.Resources = append(in.Resources, out)
 	}
+	inheritAttachedPolicies(in.Resources)
+	markInternet(in.Resources)
 	return in, nil
 }
 
@@ -434,7 +441,7 @@ func awsIngressRule(r plan.Resource, o *IaCResource) {
 	var src []string
 	for _, attr := range []string{"cidr_ipv4", "cidr_ipv6"} {
 		if unknownAt(r, attr) {
-			src = append(src, anyIPv4)
+			src = append(src, map[string]string{"cidr_ipv4": anyIPv4, "cidr_ipv6": anyIPv6}[attr])
 		} else if s, ok := m[attr].(string); ok && s != "" {
 			src = append(src, s)
 		}
@@ -448,12 +455,17 @@ func awsIngressRule(r plan.Resource, o *IaCResource) {
 }
 
 func awsSecurityGroupRule(r plan.Resource, o *IaCResource) {
-	if typ, _ := r.After["type"].(string); typ != "ingress" {
+	// Only a known egress drops the rule: an unknown type is an ingress
+	// (review of M3-T03b, least safe).
+	if typ, _ := r.After["type"].(string); typ == "egress" && !unknownAt(r, "type") {
 		return
 	}
 	src := append(stringsIn(r.After["cidr_blocks"]), stringsIn(r.After["ipv6_cidr_blocks"])...)
 	if unknownAt(r, "cidr_blocks") {
 		src = append(src, anyIPv4)
+	}
+	if unknownAt(r, "ipv6_cidr_blocks") {
+		src = append(src, anyIPv6)
 	}
 	if len(src) == 0 {
 		return
@@ -481,7 +493,17 @@ func awsEKS(r plan.Resource, o *IaCResource) {
 func awsInstance(r plan.Resource, o *IaCResource) {
 	o.PublicIP = b(boolAt(r, "associate_public_ip_address") != no)
 	root := firstObject(r, "root_block_device")
-	o.Encrypted = b(!unknownPath(r.AfterUnknown, "root_block_device", "encrypted") && root != nil && boolIn(root, "encrypted") == yes)
+	encrypted := !unknownPath(r.AfterUnknown, "root_block_device", "encrypted") && root != nil && boolIn(root, "encrypted") == yes
+	// Every additional volume too (review of M3-T03b).
+	if unknownPath(r.AfterUnknown, "ebs_block_device", "encrypted") {
+		encrypted = false
+	}
+	for _, x := range listAt(r, "ebs_block_device") {
+		if m, _ := x.(map[string]any); boolIn(m, "encrypted") != yes {
+			encrypted = false
+		}
+	}
+	o.Encrypted = b(encrypted)
 }
 
 // policyWildcards reduces an IAM policy document to two facts: an Allow on
@@ -491,21 +513,31 @@ func policyWildcards(doc string, known bool) (anyAction, anyResource bool) {
 	if !known {
 		return true, true
 	}
-	var d struct {
-		Statement json.RawMessage `json:"Statement"`
-	}
+	// Exact keys (review of M3-T03b): Go decodes struct fields without case,
+	// the last key winning; a map keeps every key as written.
+	var d map[string]json.RawMessage
 	if json.Unmarshal([]byte(doc), &d) != nil {
 		return true, true
 	}
+	for k := range d {
+		if k != "Version" && k != "Id" && k != "Statement" {
+			return true, true
+		}
+	}
 	var stmts []map[string]any
-	if json.Unmarshal(d.Statement, &stmts) != nil {
+	if json.Unmarshal(d["Statement"], &stmts) != nil {
 		var one map[string]any
-		if json.Unmarshal(d.Statement, &one) != nil {
+		if json.Unmarshal(d["Statement"], &one) != nil {
 			return true, true
 		}
 		stmts = []map[string]any{one}
 	}
 	for _, s := range stmts {
+		for k := range s {
+			if !slices.Contains(statementKeys, k) {
+				return true, true
+			}
+		}
 		if s["Effect"] != "Allow" {
 			continue
 		}
@@ -536,7 +568,68 @@ func awsIAMRole(r plan.Resource, o *IaCResource) {
 		a, res := policyWildcards(doc, ok)
 		anyA, anyR = anyA || a, anyR || res
 	}
+	// Managed policies attached by ARN (review of M3-T03b).
+	if unknownAt(r, "managed_policy_arns") {
+		anyA, anyR = true, true
+	}
+	for _, arn := range stringsIn(r.After["managed_policy_arns"]) {
+		if !slices.Contains(safeManagedPolicies, arn) {
+			anyA, anyR = true, true
+		}
+	}
 	o.AllowAnyAction, o.AllowAnyResource = b(anyA), b(anyR)
+}
+
+// statementKeys are the keys of a statement of an IAM policy document.
+var statementKeys = []string{"Sid", "Effect", "Principal", "NotPrincipal", "Action", "NotAction", "Resource", "NotResource", "Condition"}
+
+// safeManagedPolicies is the closed list of the AWS managed policies the
+// modules of M3 attach (EKS cluster and nodes, registry read, SSM): any
+// other attached policy is the least safe (review of M3-T03b).
+var safeManagedPolicies = []string{
+	"arn:aws:iam::aws:policy/AmazonEKSClusterPolicy",
+	"arn:aws:iam::aws:policy/AmazonEKSVPCResourceController",
+	"arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy",
+	"arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy",
+	"arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly",
+	"arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
+}
+
+// safeAzureRoles is the closed list of the Azure built-in roles the modules
+// of M3 assign.
+var safeAzureRoles = []string{"AcrPull", "Reader", "Monitoring Metrics Publisher"}
+
+// awsAttachment: an ARN known and in the closed list is safe; a direct
+// reference to a policy of the plan takes its facts (inheritAttachedPolicies);
+// anything else is the least safe.
+func awsAttachment(r plan.Resource, o *IaCResource) {
+	arn, ok := r.After["policy_arn"].(string)
+	safe := ok && !unknownAt(r, "policy_arn") && slices.Contains(safeManagedPolicies, arn)
+	o.AllowAnyAction, o.AllowAnyResource = b(!safe), b(!safe)
+}
+
+func azureRoleAssignment(r plan.Resource, o *IaCResource) {
+	name, ok := r.After["role_definition_name"].(string)
+	safe := ok && !unknownAt(r, "role_definition_name") && slices.Contains(safeAzureRoles, name)
+	o.AllowAnyAction, o.AllowAnyResource = b(!safe), b(!safe)
+}
+
+// inheritAttachedPolicies gives an attachment whose policy_arn references
+// exactly one aws_iam_policy of the plan the facts of that policy.
+func inheritAttachedPolicies(rs []IaCResource) {
+	byAddr := map[string]IaCResource{}
+	for _, r := range rs {
+		byAddr[r.Address] = r
+	}
+	for i, r := range rs {
+		refs := r.Refs["policy_arn"]
+		if r.Type != "aws_iam_role_policy_attachment" || len(refs) != 1 {
+			continue
+		}
+		if p, ok := byAddr[refs[0]]; ok && p.Type == "aws_iam_policy" && p.AllowAnyAction != nil && p.AllowAnyResource != nil {
+			rs[i].AllowAnyAction, rs[i].AllowAnyResource = b(*p.AllowAnyAction), b(*p.AllowAnyResource)
+		}
+	}
 }
 
 // azurePrefixes maps Azure sources to CIDR: Internet, * and Any are the
@@ -584,8 +677,10 @@ func azurePorts(m map[string]any) [][2]int {
 	return out
 }
 
-func azureRule(m map[string]any) []IngressRule {
-	if m["direction"] != "Inbound" || m["access"] != "Allow" {
+// azureRule reads an inbound rule; a direction or an access unknown at plan
+// time is Inbound and Allow (review of M3-T03b, least safe).
+func azureRule(m map[string]any, directionUnknown, accessUnknown bool) []IngressRule {
+	if (m["direction"] != "Inbound" && !directionUnknown) || (m["access"] != "Allow" && !accessUnknown) {
 		return nil
 	}
 	src := stringsIn(m["source_address_prefix"])
@@ -607,7 +702,7 @@ func azureNSGRule(r plan.Resource, o *IaCResource) {
 		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
 		return
 	}
-	o.Ingress = append(o.Ingress, azureRule(r.After)...)
+	o.Ingress = append(o.Ingress, azureRule(r.After, unknownAt(r, "direction"), unknownAt(r, "access"))...)
 }
 
 func azureNSG(r plan.Resource, o *IaCResource) {
@@ -617,7 +712,7 @@ func azureNSG(r plan.Resource, o *IaCResource) {
 	}
 	for _, x := range listAt(r, "security_rule") {
 		m, _ := x.(map[string]any)
-		o.Ingress = append(o.Ingress, azureRule(m)...)
+		o.Ingress = append(o.Ingress, azureRule(m, false, false)...)
 	}
 }
 
@@ -673,8 +768,8 @@ var factKinds = map[string][]string{
 	"encrypted":               {"vm", "disk"},
 	"key_rotation":            {"key"},
 	"public_ip":               {"vm", "nic", "public_ip"},
-	"allow_any_action":        {"iam_policy", "iam_role"},
-	"allow_any_resource":      {"iam_policy", "iam_role"},
+	"allow_any_action":        {"iam_policy", "iam_role", "iam_attachment"},
+	"allow_any_resource":      {"iam_policy", "iam_role", "iam_attachment"},
 }
 
 // Check refuses an input NewIaCInput cannot produce (obligation (hp), T160):

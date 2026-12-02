@@ -62,7 +62,8 @@
         "cidrs",
         "from_port",
         "to_port",
-        "protocol"
+        "protocol",
+        "internet"
       ],
       "properties": {
         "cidrs": {
@@ -90,6 +91,9 @@
             "tcp",
             "udp"
           ]
+        },
+        "internet": {
+          "type": "boolean"
         }
       }
     },

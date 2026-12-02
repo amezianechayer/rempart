@@ -6,23 +6,32 @@ import data.rempart.iac_test.lib
 # load balancer.
 test_iac_001_ok if lib.ok("IAC-001", lib.base)
 
-test_iac_001_ko if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 22, "to_port": 22, "protocol": "tcp"}]}))
+test_iac_001_ko if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 22, "to_port": 22, "protocol": "tcp", "internet": true}]}))
 
-test_iac_001_ko_ipv6 if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["::/0"], "from_port": 443, "to_port": 443, "protocol": "tcp"}]}))
+# A split of the Internet into public halves (review of M3-T03b): the fact
+# internet is computed in Go.
+test_iac_001_ko_split if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [
+	{"cidrs": ["0.0.0.0/1"], "from_port": 5432, "to_port": 5432, "protocol": "tcp", "internet": true},
+	{"cidrs": ["128.0.0.0/1"], "from_port": 5432, "to_port": 5432, "protocol": "tcp", "internet": true},
+]}))
+
+test_iac_001_ok_public_narrow if lib.ok("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["203.0.113.0/24"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": false}]}))
+
+test_iac_001_ko_ipv6 if lib.ko("IAC-001", lib.patch("aws_security_group.app", {"ingress": [{"cidrs": ["::/0"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": true}]}))
 
 test_iac_001_ko_rule if lib.ko("IAC-001", lib.plus(lib.res(
 	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
-	{"refs": {"security_group_id": ["aws_security_group.app"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 0, "to_port": 65535, "protocol": "all"}]},
+	{"refs": {"security_group_id": ["aws_security_group.app"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 0, "to_port": 65535, "protocol": "all", "internet": true}]},
 )))
 
 test_iac_001_ok_rule_of_lb if lib.ok("IAC-001", lib.plus(lib.res(
 	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
-	{"refs": {"security_group_id": ["aws_security_group.lb"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 443, "to_port": 443, "protocol": "tcp"}]},
+	{"refs": {"security_group_id": ["aws_security_group.lb"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": true}]},
 )))
 
 test_iac_001_ko_azure if lib.ko("IAC-001", lib.plus(lib.res(
 	"azurerm_network_security_rule.r", "azurerm_network_security_rule", "firewall_rule", "azure",
-	{"taggable": false, "tag_keys": [], "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 3389, "to_port": 3389, "protocol": "tcp"}]},
+	{"taggable": false, "tag_keys": [], "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 3389, "to_port": 3389, "protocol": "tcp", "internet": true}]},
 )))
 
 # IAC-002: disk or VM not encrypted at rest.
@@ -52,6 +61,17 @@ test_iam_001_ok if lib.ok("IAM-001", lib.base)
 test_iam_001_ko if lib.ko("IAM-001", lib.patch("aws_iam_policy.p", {"allow_any_action": true}))
 
 test_iam_001_ko_role if lib.ko("IAM-001", lib.patch("aws_iam_role.r", {"allow_any_action": true}))
+
+# A policy attached by ARN (review of M3-T03b): its facts come from Go.
+test_iam_001_ko_attachment if lib.ko("IAM-001", lib.plus(lib.res(
+	"aws_iam_role_policy_attachment.a", "aws_iam_role_policy_attachment", "iam_attachment", "aws",
+	{"taggable": false, "tag_keys": [], "allow_any_action": true, "allow_any_resource": true},
+)))
+
+test_iam_001_ok_attachment if lib.ok("IAM-001", lib.plus(lib.res(
+	"aws_iam_role_policy_attachment.a", "aws_iam_role_policy_attachment", "iam_attachment", "aws",
+	{"taggable": false, "tag_keys": [], "allow_any_action": false, "allow_any_resource": false},
+)))
 
 # IAC-005: an Allow on any resource.
 test_iac_005_ok if lib.ok("IAC-005", lib.base)

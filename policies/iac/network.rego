@@ -13,8 +13,11 @@ deny contains f if {
 	some r in input.resources
 	r.kind in {"firewall", "firewall_rule"}
 	some rule in r.ingress
-	some cidr in rule.cidrs
-	lib.world(cidr)
+
+	# The fact internet is computed in Go (review of M3-T03b): a public
+	# source as wide as the threshold, or a group whose public sources cover
+	# the whole Internet.
+	rule.internet == true
 	not lb_only(r)
 	meta := rego.metadata.rule()
 	f := {"control_id": meta.custom.control_id, "resource": r.address}

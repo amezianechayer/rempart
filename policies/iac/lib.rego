@@ -6,9 +6,6 @@ package rempart.iac.lib
 # resources maps each address to its resource.
 resources := {r.address: r | some r in input.resources}
 
-# world: a source that is the whole Internet.
-world(cidr) if cidr in {"0.0.0.0/0", "::/0"}
-
 # referenced(r, addr): r references addr through any attribute.
 referenced(r, addr) if {
 	some refs in r.refs

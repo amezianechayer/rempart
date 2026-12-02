@@ -210,3 +210,65 @@ func TestStaticGateAzurermHelm(t *testing.T) {
 		})
 	}
 }
+
+// TestStaticGateOfflineSwitch proves the fix of the first high finding of
+// the review of M3-T03b (offline switch diverted): var.rempart_offline_plan
+// is admitted only as the whole expression of the skip_* attributes of an
+// aws provider of a root, and its variable block is exactly type = bool and
+// default = false; anywhere else the plan judged could differ from the plan
+// applied, and the tree is refused.
+func TestStaticGateOfflineSwitch(t *testing.T) {
+	if _, findings := Judge(bundleFS(goodBundle()), ModeBundle); len(findings) != 0 {
+		t.Fatalf("good bundle: %+v, want admitted", findings)
+	}
+	main := goodBundle()["infra/main.tf"]
+	refused := map[string]map[string]string{
+		"resource_conditional": {"infra/x.tf": "resource \"aws_vpc_security_group_ingress_rule\" \"r\" {\n  cidr_ipv4 = var.rempart_offline_plan ? \"10.0.0.0/16\" : \"0.0.0.0/0\"\n  from_port = 5432\n}\n"},
+		"local":                {"infra/x.tf": "locals {\n  open = var.rempart_offline_plan\n}\n"},
+		"output":               {"infra/x.tf": "output \"o\" {\n  value = var.rempart_offline_plan\n}\n"},
+		"count":                {"infra/x.tf": "resource \"aws_vpc\" \"v\" {\n  count = var.rempart_offline_plan ? 0 : 1\n}\n"},
+		"negated_skip":         {"infra/main.tf": strings.Replace(main, "skip_credentials_validation = var.rempart_offline_plan", "skip_credentials_validation = !var.rempart_offline_plan", 1)},
+		"provider_region":      {"infra/main.tf": strings.Replace(main, "region                      = var.region", "region                      = var.rempart_offline_plan ? \"eu-west-3\" : var.region", 1)},
+		"default_true":         {"infra/main.tf": strings.Replace(main, "default = false", "default = true", 1)},
+		"variable_validation":  {"infra/main.tf": strings.Replace(main, "  type    = bool\n  default = false\n", "  type    = bool\n  default = false\n  nullable = true\n", 1)},
+		"module_argument":      {"infra/x.tf": "module \"m\" {\n  source = \"./modules/aws-network\"\n  open   = var.rempart_offline_plan\n}\n"},
+	}
+	for name, extra := range refused {
+		t.Run(name, func(t *testing.T) {
+			files := with(goodBundle(), extra)
+			if files["infra/main.tf"] == main && name != "resource_conditional" && strings.HasPrefix(name, "negated") {
+				t.Fatal("mutation did not apply")
+			}
+			if _, findings := Judge(bundleFS(files), ModeBundle); len(findings) == 0 {
+				t.Errorf("no finding, want the offline switch refused outside the skip_* attributes")
+			}
+		})
+	}
+	t.Run("module_reference", func(t *testing.T) {
+		files := goodModule()
+		for p, src := range files {
+			if strings.HasSuffix(p, "main.tf") {
+				files[p] = src + "\nlocals {\n  x = var.rempart_offline_plan\n}\n"
+				break
+			}
+		}
+		if _, findings := Judge(moduleFS(files), ModeModule); len(findings) == 0 {
+			t.Errorf("module referencing the offline switch: no finding")
+		}
+	})
+}
+
+// TestStaticGateChartDotDot proves a low finding of the review of M3-T03b: a
+// chart entry under .. or . is refused.
+func TestStaticGateChartDotDot(t *testing.T) {
+	for _, top := range []string{"..", "."} {
+		tgz := chartTgz(t, []tarEntry{
+			{name: top + "/Chart.yaml", body: "apiVersion: v2\nname: probe\nversion: 0.1.0\n"},
+			{name: top + "/templates/a.yaml", body: "kind: ConfigMap\n"},
+		})
+		_, findings := Judge(bundleFS(with(goodBundle(), map[string]string{"infra/charts/probe-0.1.0.tgz": tgz})), ModeBundle)
+		if len(find(findings, CodeStaticFile)) == 0 {
+			t.Errorf("chart under %q: findings %+v, want STATIC_FILE", top, findings)
+		}
+	}
+}

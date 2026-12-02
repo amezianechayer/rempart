@@ -74,7 +74,7 @@ func (g *gate) checkChart(e entry) {
 		name := strings.TrimSuffix(h.Name, "/")
 		top, rel, _ := strings.Cut(name, "/")
 		switch {
-		case !utf8.ValidString(h.Name) || name == "" || strings.HasPrefix(h.Name, "/") || path.Clean(name) != name || strings.ContainsAny(name, "\\\x00"):
+		case !utf8.ValidString(h.Name) || name == "" || strings.HasPrefix(h.Name, "/") || path.Clean(name) != name || strings.ContainsAny(name, "\\\x00") || top == ".." || top == ".":
 			bad("chart entry with a path out of the chart")
 			return
 		case chartDir != "" && top != chartDir:

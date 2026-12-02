@@ -479,6 +479,7 @@ func (g *gate) checkHCL(e entry) {
 		return
 	}
 	g.checkFunctions(e.path, body)
+	g.checkOfflineSwitch(e, body)
 	if e.kind == kindModuleTst {
 		g.checkTestFile(e.path, body)
 		return
@@ -498,6 +499,69 @@ func sortedAttributes(b *hclsyntax.Body) []*hclsyntax.Attribute {
 	}
 	slices.SortFunc(out, func(a, b *hclsyntax.Attribute) int { return a.SrcRange.Start.Line - b.SrcRange.Start.Line })
 	return out
+}
+
+// offlineSwitch is the variable of the offline plan (ADR 0014 D8).
+const offlineSwitch = "rempart_offline_plan"
+
+// offlineSkips are the attributes of a provider "aws" of a root the offline
+// switch may be written into, as their whole expression.
+var offlineSkips = []string{"skip_credentials_validation", "skip_requesting_account_id", "skip_metadata_api_check", "skip_region_validation"}
+
+// checkOfflineSwitch applies the fix of the first high finding of the review
+// of M3-T03b: the plan stage sets the switch to true, so a configuration that
+// reads it elsewhere would be planned in a form other than the one applied.
+// The switch is admitted only as the whole expression of a skip_* attribute
+// of a provider "aws" of a root, declared there exactly as a bool defaulting
+// to false.
+func (g *gate) checkOfflineSwitch(e entry, body *hclsyntax.Body) {
+	allowed := map[hclsyntax.Expression]bool{}
+	for _, b := range body.Blocks {
+		switch {
+		case b.Type == "provider" && e.kind == kindRootTF && len(b.Labels) == 1 && b.Labels[0] == "aws":
+			for _, name := range offlineSkips {
+				if a, ok := b.Body.Attributes[name]; ok {
+					allowed[a.Expr] = true
+				}
+			}
+		case b.Type == "variable" && len(b.Labels) == 1 && b.Labels[0] == offlineSwitch:
+			if e.kind != kindRootTF || !offlineVariable(b) {
+				g.add(CodeStaticAttribute, e.path, b.TypeRange.Start.Line, "variable."+offlineSwitch, "offline switch declared otherwise than a bool defaulting to false in a root")
+			}
+		}
+	}
+	_ = hclsyntax.VisitAll(body, func(n hclsyntax.Node) hcl.Diagnostics {
+		t, ok := n.(*hclsyntax.ScopeTraversalExpr)
+		if !ok || t.Traversal.RootName() != "var" || len(t.Traversal) < 2 {
+			return nil
+		}
+		if step, ok := t.Traversal[1].(hcl.TraverseAttr); !ok || step.Name != offlineSwitch {
+			return nil
+		}
+		if len(t.Traversal) != 2 || !allowed[t] {
+			g.add(CodeStaticAttribute, e.path, t.SrcRange.Start.Line, "", "offline switch read outside a skip_* attribute of the aws provider")
+		}
+		return nil
+	})
+}
+
+// offlineVariable reports whether b is exactly
+// variable "rempart_offline_plan" { type = bool, default = false }.
+func offlineVariable(b *hclsyntax.Block) bool {
+	if len(b.Body.Blocks) != 0 || len(b.Body.Attributes) != 2 {
+		return false
+	}
+	typ, okT := b.Body.Attributes["type"]
+	def, okD := b.Body.Attributes["default"]
+	if !okT || !okD {
+		return false
+	}
+	t, ok := typ.Expr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(t.Traversal) != 1 || t.Traversal.RootName() != "bool" {
+		return false
+	}
+	lit, ok := def.Expr.(*hclsyntax.LiteralValueExpr)
+	return ok && lit.Val.Type() == cty.Bool && lit.Val.IsKnown() && lit.Val.False()
 }
 
 // checkFunctions refuses every call of a function outside the closed list,

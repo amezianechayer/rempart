@@ -39,8 +39,8 @@ base := {
 	"resources": [
 		res("aws_vpc.v", "aws_vpc", "network", "aws", {}),
 		res("aws_flow_log.v", "aws_flow_log", "flow_log", "aws", {"refs": {"vpc_id": ["aws_vpc.v"]}}),
-		res("aws_security_group.lb", "aws_security_group", "firewall", "aws", {"ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 443, "to_port": 443, "protocol": "tcp"}]}),
-		res("aws_security_group.app", "aws_security_group", "firewall", "aws", {"ingress": [{"cidrs": ["10.0.0.0/16"], "from_port": 8080, "to_port": 8080, "protocol": "tcp"}]}),
+		res("aws_security_group.lb", "aws_security_group", "firewall", "aws", {"ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": true}]}),
+		res("aws_security_group.app", "aws_security_group", "firewall", "aws", {"ingress": [{"cidrs": ["10.0.0.0/16"], "from_port": 8080, "to_port": 8080, "protocol": "tcp", "internet": false}]}),
 		res("aws_kms_key.k", "aws_kms_key", "key", "aws", {"key_rotation": true}),
 		res("aws_eks_cluster.c", "aws_eks_cluster", "cluster", "aws", {"public_endpoint": false, "audit_log": true}),
 		res("aws_iam_policy.p", "aws_iam_policy", "iam_policy", "aws", {"allow_any_action": false, "allow_any_resource": false}),
