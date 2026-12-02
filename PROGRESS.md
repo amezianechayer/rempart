@@ -18,7 +18,7 @@
   | `make -f Makefile opa-test` | PASS 222/222 |
   | `go test ./internal/policy/... ./internal/validate/` | `ok` |
 
-- **Seconde passe de revue de sécurité** : lancée après le commit.
+- **Seconde passe de revue de sécurité : PASS**. Un moyen (jp) et trois bas sont consignés, dont deux corrigés au passage (commentaires, réserves du modèle de menace).
 
 ## 2026-12-02 : M3P P0 `pci-intake` (Claude Code)
 

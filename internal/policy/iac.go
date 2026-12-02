@@ -519,15 +519,16 @@ func stringBool(v any) tri {
 	return unknown
 }
 
-// awsLaunchTemplate (obligation (jf)): encrypted only when there is at least
-// one mapping and every mapping is an EBS volume known encrypted (without a
-// mapping, the volumes of the image, unknown); public when an interface asks
-// for a public address or does not say so.
-// rootDevices are the root device names of the AMIs the modules use: a
-// launch template is encrypted only when one of them is mapped to an
-// encrypted EBS volume (review of (jd) (jf) (jj), T195).
+// rootDevices are the root device names of the AMIs the modules use (review
+// of (jd) (jf) (jj), T195). The root is not yet derived from the image
+// actually run (ami_type, image_id): obligation (jp), before M3-T05.
 var rootDevices = []string{"/dev/xvda", "/dev/sda1"}
 
+// awsLaunchTemplate (obligation (jf), review of (jd) (jf) (jj)): encrypted
+// only when a mapping of a root device name is an EBS volume and every
+// mapping is an EBS volume known encrypted; public when there is no
+// interface (the subnet decides), or when an interface asks for a public
+// address or does not say so.
 func awsLaunchTemplate(r plan.Resource, o *IaCResource) {
 	maps := listAt(r, "block_device_mappings")
 	encrypted := !unknownPath(r.AfterUnknown, "block_device_mappings", "ebs", "encrypted")
@@ -589,8 +590,10 @@ func azureNodePool(r plan.Resource, o *IaCResource) {
 // (jd) (jf) (jj), T193 and T194): the single reference of launch_template
 // designates that template, and the id and version of the group are those of
 // the template, both unknown (created by the plan) or both known and equal.
-// The static gate fixes the form (id and latest_version of one template);
-// this check holds on the values, whatever the form.
+// The static gate fixes the form (id and latest_version of one template).
+// This check alone does not suffice: with id and version both unknown it
+// cannot tell which template each one comes from, so it relies on the gate
+// (T193). Any path to NewIaCInput that skips Judge reopens T193.
 func inheritNodeGroupEncryption(rs []IaCResource, ps []plan.Resource) {
 	byAddr := map[string]IaCResource{}
 	for _, r := range rs {

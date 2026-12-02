@@ -7,7 +7,7 @@
 - Date : 2026-12-02. Auteur : Claude Code.
 - Branche : `main-6cpq6q`. Dernier commit de travail : le correctif du constat haut de (jd), (jf) et (jj) (`git log -1`).
 - Jalon courant : **M3P** (MVP Proof-Carrying Infrastructure), tâche **P0 `pci-intake`** (audit, recherche, ADR, roadmap, aucun code).
-- Phase TDD : `impl` à la fin du correctif ; passer en `free` après la revue (`python3 .claude/bin/rempart-state show`).
+- Phase TDD : `free` (`python3 .claude/bin/rempart-state show`).
 - `make -f Makefile verify-quick` : vert (rc=0, environ 40 s).
 
 ## Où on en est
@@ -38,9 +38,7 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 
 ## Prochaine tâche (après H-0017)
 
-1. **Correctif du constat haut de la revue de (jd), (jf) et (jj) : FAIT** (2026-12-02) ; seconde passe de revue de sécurité **en cours ou à faire**.
-   - Code : `checkNodeGroupTemplate` (`internal/validate/static.go`), `inheritNodeGroupEncryption` et `awsLaunchTemplate` (`internal/policy/iac.go`). Tests : `TestIaCNodeGroupInheritanceExact`, `TestIaCLaunchTemplateCoverage`, `TestStaticGateNodeGroupLaunchTemplate`.
-   - Si la revue rend BLOCK : corriger en tests puis impl, et relancer la revue. Sous Codex, noter « revue à faire » dans `docs/STATUS.md` (voir `AGENTS.md`).
+1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
 2. **M3P P1 `smt-toolchain`** : ADR 0017, section « Vérifications exécutables par tâche », P1, et « Tâches ordonnées », points 1 à 4. Z3 entre dans le verrou d'outils (`lock_version` 3) et `internal/verify/smt`. Vérifier d'abord la dernière version stable de Z3 sur `https://github.com/Z3Prover/z3/releases` : les sources consultées se contredisent.
 3. Puis P2 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
 
