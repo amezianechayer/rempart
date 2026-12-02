@@ -2,6 +2,17 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 3a (Claude Code)
+
+- **Livré** : abaissement réseau N1 à N4, couverture, plages privées partagées.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/verify/ -count=1` | ok |
+  | `go test ./internal/policy/... ./internal/plan/ -count=1` | ok |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 2 (Claude Code)
 
 - **Livré** : `schemas/invariants/v1.json`, `verify.LoadInvariants`, empreintes d'invariant et d'ensemble, cibles collantes.

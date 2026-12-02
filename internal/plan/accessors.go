@@ -147,3 +147,31 @@ func PortRange(m map[string]any, from, to string) (int, int) {
 	}
 	return f, t
 }
+
+// PrivateRanges are never the Internet (shared by IaCInput and the formal
+// model, ADR 0017 D4).
+var PrivateRanges = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
+}
+
+// PublicPrefix reports whether p is not wholly inside a private range.
+func PublicPrefix(p netip.Prefix) bool {
+	for _, r := range PrivateRanges {
+		if r.Bits() <= p.Bits() && r.Contains(p.Addr()) {
+			return false
+		}
+	}
+	return true
+}
+
+// TouchesPrivate reports whether p overlaps a private range.
+func TouchesPrivate(p netip.Prefix) bool {
+	for _, r := range PrivateRanges {
+		if r.Overlaps(p) {
+			return true
+		}
+	}
+	return false
+}

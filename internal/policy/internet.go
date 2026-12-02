@@ -4,6 +4,8 @@ import (
 	"math/big"
 	"net/netip"
 	"slices"
+
+	"github.com/amezianechayer/rempart/internal/plan"
 )
 
 // The fact internet of an ingress rule (review of M3-T03b, third high
@@ -18,13 +20,6 @@ const (
 	internetBitsV4 = 24
 	internetBitsV6 = 96
 )
-
-// privateRanges are never the Internet.
-var privateRanges = []netip.Prefix{
-	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
-}
 
 // embeddedV4 are the IPv6 spaces that carry IPv4 addresses in their last 32
 // bits: IPv4-mapped addresses and the NAT64 well-known prefix (third pass of
@@ -49,16 +44,6 @@ func canonical(p netip.Prefix) []netip.Prefix {
 		}
 	}
 	return []netip.Prefix{p}
-}
-
-// public reports whether p is not wholly inside a private range.
-func public(p netip.Prefix) bool {
-	for _, r := range privateRanges {
-		if r.Bits() <= p.Bits() && r.Contains(p.Addr()) {
-			return false
-		}
-	}
-	return true
 }
 
 func toInt(a netip.Addr) *big.Int { return new(big.Int).SetBytes(a.AsSlice()) }
@@ -156,7 +141,7 @@ func markInternet(rs []IaCResource) {
 					continue
 				}
 				for _, q := range canonical(p) {
-					if public(q) {
+					if plan.PublicPrefix(q) {
 						groups[g] = append(groups[g], q)
 					}
 				}
