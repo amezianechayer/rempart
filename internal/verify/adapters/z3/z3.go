@@ -1,0 +1,144 @@
+// Package z3 runs the pinned Z3 binary through toolexec, under the full
+// isolation of ADR 0015, and reads its output strictly (ADR 0017 D5). It is
+// the only package under internal/verify that imports internal/validate and
+// toolexec (rule verify-adapters).
+package z3
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/amezianechayer/rempart/internal/validate"
+	"github.com/amezianechayer/rempart/internal/validate/toolexec"
+	"github.com/amezianechayer/rempart/internal/verify/smt"
+)
+
+// Bounds of a run outside the limits of an obligation.
+const (
+	obligationFile = "obligation.smt2"
+	versionTimeout = 10 * time.Second
+	maxStderr      = 64 << 10
+	// grace is the delay toolexec adds to the timeout of the solver, so that
+	// Z3 reports its own timeout before being killed.
+	grace = 2 * time.Second
+)
+
+// Z3 is the solver of a checked toolchain.
+type Z3 struct {
+	tool  toolexec.Tool
+	roots []toolexec.PrivateDir
+}
+
+var _ smt.Solver = (*Z3)(nil)
+
+// New takes z3 from the toolchain (loaded by validate.LoadTools) and checks
+// that the binary answers the version of the lock: any other version is a
+// solver error for every obligation.
+func New(ctx context.Context, tc *validate.Toolchain) (*Z3, error) {
+	tool, ok := tc.Tool("z3")
+	if !ok {
+		return nil, fmt.Errorf("%w: z3 not in the toolchain", smt.ErrSolver)
+	}
+	return newFromTool(ctx, tool, tc.ReadOnlyRoots())
+}
+
+func newFromTool(ctx context.Context, tool toolexec.Tool, roots []toolexec.PrivateDir) (*Z3, error) {
+	z := &Z3{tool: tool, roots: roots}
+	res, err := z.run(ctx, nil, []string{"-version"}, versionTimeout, 4<<10)
+	if err != nil {
+		return nil, err
+	}
+	want := "Z3 version " + tool.Version + " - 64 bit - build hashcode "
+	line := string(res.Stdout)
+	if !strings.HasPrefix(line, want) || strings.Count(line, "\n") != 1 || !strings.HasSuffix(line, "\n") {
+		return nil, fmt.Errorf("%w: z3 version other than the lock", smt.ErrSolver)
+	}
+	return z, nil
+}
+
+// Info identifies the solver: name, version and SHA-256 of the binary.
+func (z *Z3) Info() smt.SolverInfo {
+	return smt.SolverInfo{Name: "z3", Version: z.tool.Version, SHA256: z.tool.SHA256}
+}
+
+// run runs z3 once in a new workspace holding the obligation (when given).
+func (z *Z3) run(ctx context.Context, obligation []byte, args []string, timeout time.Duration, maxStdout int) (toolexec.Result, error) {
+	ws, err := toolexec.NewWorkspace()
+	if err != nil {
+		return toolexec.Result{}, fmt.Errorf("%w: workspace", smt.ErrSolver)
+	}
+	defer func() { _ = ws.Close() }()
+	if obligation != nil {
+		if err := ws.WriteFile(obligationFile, obligation); err != nil {
+			return toolexec.Result{}, fmt.Errorf("%w: obligation file", smt.ErrSolver)
+		}
+	}
+	res, err := toolexec.Run(ctx, toolexec.Spec{
+		Tool: z.tool, Args: args, Workspace: ws, ReadOnly: z.roots,
+		Timeout: timeout, MaxStdout: int64(maxStdout), MaxStderr: maxStderr,
+	})
+	switch {
+	case errors.Is(err, toolexec.ErrTimeout):
+		return toolexec.Result{}, smt.ErrTimeout
+	case err != nil:
+		// Isolation unavailable, checksum mismatch, output over its bound,
+		// missing binary, killed: never a result.
+		return toolexec.Result{}, fmt.Errorf("%w: run refused or failed", smt.ErrSolver)
+	case res.ExitCode != 0:
+		return toolexec.Result{}, fmt.Errorf("%w: exit code %d", smt.ErrSolver, res.ExitCode)
+	}
+	return res, nil
+}
+
+// Check runs the obligation: z3 -smt2 -T -memory under isolation, output read
+// strictly. Values are asked by a second run, after a sat result only, and
+// only for an obligation of one check-sat.
+func (z *Z3) Check(ctx context.Context, script []byte, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
+	switch {
+	case l.Timeout <= 0 || l.MemoryMiB <= 0 || l.MaxInputBytes <= 0 || l.MaxOutputBytes <= 0:
+		return smt.Outcome{}, fmt.Errorf("%w: limits", smt.ErrSolver)
+	case len(script) == 0 || len(script) > l.MaxInputBytes:
+		return smt.Outcome{}, fmt.Errorf("%w: obligation size", smt.ErrSolver)
+	}
+	checks := bytes.Count(script, []byte("\n(check-sat)\n"))
+	if bytes.HasPrefix(script, []byte("(check-sat)\n")) {
+		checks++
+	}
+	if checks == 0 || (wantValues != nil && (len(wantValues) != 1 || checks != 1)) {
+		return smt.Outcome{}, fmt.Errorf("%w: values for one check-sat only", smt.ErrSolver)
+	}
+	secs := int((l.Timeout + time.Second - 1) / time.Second)
+	args := []string{"-smt2", "-T:" + strconv.Itoa(secs), "-memory:" + strconv.Itoa(l.MemoryMiB), obligationFile}
+	res, err := z.run(ctx, script, args, l.Timeout+grace, l.MaxOutputBytes)
+	if err != nil {
+		return smt.Outcome{}, err
+	}
+	out, err := smt.ParseOutcome(res.Stdout, checks, nil)
+	if err != nil {
+		return smt.Outcome{}, err
+	}
+	if wantValues == nil || wantValues[0] == nil || out.Results[0] != smt.ResultSat {
+		return out, nil
+	}
+	gv, err := smt.GetValue(wantValues[0])
+	if err != nil {
+		return smt.Outcome{}, err
+	}
+	res, err = z.run(ctx, append(append([]byte{}, script...), gv...), args, l.Timeout+grace, l.MaxOutputBytes)
+	if err != nil {
+		return smt.Outcome{}, err
+	}
+	withValues, err := smt.ParseOutcome(res.Stdout, 1, wantValues)
+	if err != nil {
+		return smt.Outcome{}, err
+	}
+	if withValues.Results[0] != smt.ResultSat {
+		return smt.Outcome{}, fmt.Errorf("%w: second run disagrees", smt.ErrSolver)
+	}
+	return withValues, nil
+}

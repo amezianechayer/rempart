@@ -224,6 +224,9 @@ var (
 	treeChart    = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]*\.tgz$`)
 	treeDir      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 	treeDocNames = []string{"README.md", "SECURITY.md", ".terraform.lock.hcl", "rempart-bundle.json"}
+	// treeObligation is the one obligation file of a solver run (ADR 0017
+	// D5): an exact name at the root of the tree, nothing else of its kind.
+	treeObligation = "obligation.smt2"
 )
 
 // treeFile reports whether rel is in the closed list of the tree.
@@ -241,7 +244,7 @@ func treeFile(rel string) bool {
 	case treeName.MatchString(base), treeChart.MatchString(base):
 		return true
 	}
-	return slices.Contains(treeDocNames, base)
+	return slices.Contains(treeDocNames, base) || rel == treeObligation
 }
 
 // Close removes the workspace; it is then refused by Run and WriteFile.
