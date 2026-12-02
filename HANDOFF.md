@@ -41,8 +41,8 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
 2. **M3P P1 `smt-toolchain`, en cours.** ADR 0017 accepté le 2026-12-02 (toutes recommandations, P5b ajoutée).
    - **Étape 1, faite** : verrou en version 3 avec Z3 5.4.1, `LoadTools`, `TestSolverPinned`.
+   - **Étape 2, faite** : `internal/verify/smt` (script déterministe, lecture stricte).
    - **Étapes 2 à 4, à faire** :
-     - 2 : `internal/verify/smt` (`TestScriptDeterministic`, `TestScriptRefusesForeignSymbols`, `TestParseOutcomeStrict`, `TestOutcomeNeverVerifiedByDefault`) ;
      - 3 : adaptateur `internal/verify/adapters/z3` contre le faux outil (`TestZ3Adapter*`) ;
      - 4 : Z3 réel (`TestZ3Real*`), règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.
    - Critères : section « Vérifications exécutables par tâche », P1, de l'ADR 0017. Revue de sécurité et acceptation à la fin de P1.

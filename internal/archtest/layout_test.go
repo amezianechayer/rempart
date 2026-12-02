@@ -31,7 +31,7 @@ func referenceLayout() visionLayout {
 	return visionLayout{
 		Binaries: []string{"rempartd", "rempart-worker", "rempart-runner", "rempart", "rempart-mcp"},
 		Domains: []string{
-			"intent", "design", "threat", "policy", "iacgen", "validate", "plan",
+			"intent", "design", "threat", "policy", "iacgen", "validate", "plan", "verify",
 			"apply", "runner", "inventory", "graph", "attackpath", "remediate", "drift",
 			"finops", "compliance", "evidence", "loops", "llm", "secrets", "tenancy",
 		},
@@ -431,6 +431,7 @@ func syntheticVision() string {
 		"  iacgen/       génération OpenTofu depuis le graphe validé",
 		"  validate/     chaîne de validation, normalisation des erreurs",
 		"  plan/         plan, rayon d'impact, risque, équivalence graphe/plan",
+		"  verify/       vérification formelle des invariants (ADR 0017)",
 		"  apply/        orchestration de l'apply (via runner), vérifications post-déploiement, rollback",
 		"  runner/       protocole runner : récupération de plans signés, exécution, attestations",
 		"  inventory/    collecteurs (aws, azure, ovh, scaleway, kubernetes)",

@@ -62,6 +62,7 @@ internal/
   iacgen/       génération OpenTofu depuis le graphe validé
   validate/     chaîne de validation, normalisation des erreurs
   plan/         plan, rayon d'impact, risque, équivalence graphe/plan
+  verify/       vérification formelle des invariants : encodage SMT-LIB2 déterministe, solveur Z3 confiné, statuts, contre-exemples (ADR 0017)
   apply/        orchestration de l'apply (via runner), vérifications post-déploiement, rollback
   runner/       protocole runner : récupération de plans signés, exécution, attestations
   inventory/    collecteurs (aws, azure, ovh, scaleway, kubernetes)
