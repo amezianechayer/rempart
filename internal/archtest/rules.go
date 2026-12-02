@@ -17,11 +17,13 @@ const (
 // Rule is an import rule. Patterns: exact path, "/..." suffix, "*" for exactly
 // one segment, and the reserved patterns "std" (standard library) and "..."
 // (any path). For a Restrict rule, Targets sets the controlled scope; empty,
-// the scope is the module.
+// the scope is the module. An importer matching ExceptFrom is exempt from the
+// rule, whatever its kind.
 type Rule struct {
 	Name                                       string
 	Kind                                       RuleKind
 	From, Targets, AllowedFrom, AllowedTargets []string
+	ExceptFrom                                 []string
 }
 
 // Violation is one forbidden import. Importer "(invalid)" reports an invalid
@@ -106,6 +108,9 @@ func Check(module string, pkgs []Package, rules []Rule) []Violation {
 }
 
 func violates(module string, r Rule, importer, imported string) bool {
+	if matchAny(r.ExceptFrom, importer) {
+		return false
+	}
 	switch r.Kind {
 	case Confine:
 		return matchAny(r.Targets, imported) && !matchAny(r.AllowedFrom, importer)
@@ -215,7 +220,68 @@ func DefaultRules(module string) []Rule {
 			Targets:     []string{"github.com/hashicorp/hcl/...", "github.com/zclconf/go-cty/..."},
 			AllowedFrom: []string{m("internal/validate"), m("internal/iacgen/...")},
 		},
+		{ // ADR 0017: the Trust Core never depends on internal/llm; the
+			// transitive part is checked with Closure (TestTrustCoreNoLLM).
+			Name: "trust-core-no-llm", Kind: Restrict,
+			From: []string{
+				m("internal/verify/..."), m("internal/evidence/..."),
+				m("internal/apply/..."), m("internal/runner/..."),
+			},
+			Targets: []string{m("internal/llm/...")},
+		},
+		{ // ADR 0017: no cloud SDK nor HTTP client in the verifier.
+			Name: "verify-no-cloud", Kind: Restrict,
+			From:    []string{m("internal/verify/...")},
+			Targets: []string{"github.com/aws/...", "github.com/Azure/...", "net/http/..."},
+		},
+		{ // ADR 0017 D5: under internal/verify, only the Z3 adapter reaches
+			// internal/validate and toolexec.
+			Name: "verify-adapters", Kind: Restrict,
+			From:       []string{m("internal/verify/...")},
+			Targets:    []string{m("internal/validate/...")},
+			ExceptFrom: []string{m("internal/verify/adapters/z3")},
+		},
 	}
+}
+
+// Closure returns, sorted, the in-module packages of pkgs reachable from
+// roots by their imports, roots included; nil when no root is a package of
+// pkgs. A package outside the module cannot import an internal package, so
+// any path from roots to an internal package goes through pkgs.
+func Closure(module string, pkgs []Package, roots []string) []string {
+	byPath := map[string]Package{}
+	for _, p := range pkgs {
+		if inModule(module, p.ImportPath) {
+			byPath[p.ImportPath] = p
+		}
+	}
+	seen := map[string]bool{}
+	var stack []string
+	for _, r := range roots {
+		if _, ok := byPath[r]; ok && !seen[r] {
+			seen[r] = true
+			stack = append(stack, r)
+		}
+	}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for _, imp := range byPath[cur].Imports {
+			if _, ok := byPath[imp]; ok && !seen[imp] {
+				seen[imp] = true
+				stack = append(stack, imp)
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for p := range seen {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // isStdlib reports whether the first path segment is non-empty and has no dot.
@@ -280,7 +346,7 @@ func validRule(r Rule) bool {
 	default:
 		return false
 	}
-	for _, list := range [][]string{r.From, r.Targets, r.AllowedFrom, r.AllowedTargets} {
+	for _, list := range [][]string{r.From, r.Targets, r.AllowedFrom, r.AllowedTargets, r.ExceptFrom} {
 		if !slices.ContainsFunc(list, func(p string) bool { return !validPattern(p) }) {
 			continue
 		}

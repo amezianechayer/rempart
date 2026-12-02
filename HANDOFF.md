@@ -43,6 +43,7 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
    - **Étape 1, faite** : verrou en version 3 avec Z3 5.4.1, `LoadTools`, `TestSolverPinned`.
    - **Étape 2, faite** : `internal/verify/smt` (script déterministe, lecture stricte).
    - **Étape 3, faite** : adaptateur `internal/verify/adapters/z3` (faux outil, isolation exigée) ; `toolexec` admet le seul nom `obligation.smt2`.
+   - **Étape 4, faite** : `TestZ3Real*` (vrai Z3) et règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`. Reste : revue sécurité, acceptation, clôture de P1.
    - **Étapes 2 à 4, à faire** :
      - 4 : Z3 réel (`TestZ3Real*`), règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.
    - Critères : section « Vérifications exécutables par tâche », P1, de l'ADR 0017. Revue de sécurité et acceptation à la fin de P1.

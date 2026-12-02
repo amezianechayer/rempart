@@ -1,0 +1,14 @@
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/verify/adapters/z3",
+	"Imports": [
+		"github.com/amezianechayer/rempart/internal/validate",
+		"github.com/amezianechayer/rempart/internal/validate/toolexec",
+		"github.com/amezianechayer/rempart/internal/verify/smt"
+	]
+}
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/verify/smt",
+	"Imports": [
+		"strings"
+	]
+}

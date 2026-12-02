@@ -1,0 +1,13 @@
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/verify/smt",
+	"Imports": [
+		"strings"
+	]
+}
+{
+	"ImportPath": "github.com/amezianechayer/rempart/internal/inventory/adapters/aws",
+	"Imports": [
+		"github.com/aws/aws-sdk-go-v2/service/ec2",
+		"net/http"
+	]
+}

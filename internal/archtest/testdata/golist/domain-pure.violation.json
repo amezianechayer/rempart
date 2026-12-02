@@ -7,7 +7,7 @@
 	]
 }
 {
-	"ImportPath": "github.com/amezianechayer/rempart/internal/evidence/domain",
+	"ImportPath": "github.com/amezianechayer/rempart/internal/threat/domain",
 	"Imports": [
 		"github.com/amezianechayer/rempart/internal/llm/domain",
 		"sort"

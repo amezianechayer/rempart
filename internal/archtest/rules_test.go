@@ -59,7 +59,7 @@ func formatViolations(vs []Violation) string {
 
 // rulePatterns returns every pattern of a rule, whatever its role.
 func rulePatterns(r Rule) []string {
-	return slices.Concat(r.From, r.Targets, r.AllowedFrom, r.AllowedTargets)
+	return slices.Concat(r.From, r.Targets, r.AllowedFrom, r.AllowedTargets, r.ExceptFrom)
 }
 
 func TestMatch(t *testing.T) {
@@ -452,6 +452,7 @@ func defaultRuleNames() []string {
 		"sdk-confine-sql", "loops-agnostic", "fakes-wired-in-cmd", "loops-fake-tests-only",
 		"llm-adapters-evals-cli-only", "llm-calibration-evals-cli-only", "secrets-fake-dev-only",
 		"opa-confined", "exec-confined", "hcl-confined",
+		"trust-core-no-llm", "verify-no-cloud", "verify-adapters",
 	}
 }
 
@@ -470,7 +471,7 @@ func TestDefaultRules(t *testing.T) {
 	}
 
 	t.Run("names_and_kinds", func(t *testing.T) {
-		kinds := []RuleKind{Restrict, Confine, Confine, Confine, Confine, Restrict, Confine, Confine, Confine, Confine, Confine, Confine, Confine, Confine}
+		kinds := []RuleKind{Restrict, Confine, Confine, Confine, Confine, Restrict, Confine, Confine, Confine, Confine, Confine, Confine, Confine, Confine, Restrict, Restrict, Restrict}
 		names := defaultRuleNames()
 		if len(rules) != len(names) {
 			t.Fatalf("DefaultRules returned %d rules, want %d (%q)", len(rules), len(names), names)
@@ -552,7 +553,7 @@ func TestDefaultRules(t *testing.T) {
 		if len(otherRules) != len(defaultRuleNames()) {
 			t.Fatalf("DefaultRules(%q) returned %d rules, want %d", other, len(otherRules), len(defaultRuleNames()))
 		}
-		thirdParty := []string{"std", "...", "github.com/", "go.temporal.io/", "database/sql/...", "os/exec"}
+		thirdParty := []string{"std", "...", "github.com/", "go.temporal.io/", "database/sql/...", "os/exec", "net/http/..."}
 		for _, r := range otherRules {
 			for _, p := range rulePatterns(r) {
 				if strings.Contains(p, "amezianechayer") {
@@ -695,6 +696,22 @@ func TestRuleDetectsViolation(t *testing.T) {
 			// internal/validate and internal/iacgen only (T6).
 			v("hcl-confined", m+"/cmd/rempart", "github.com/hashicorp/hcl/v2/hclsyntax"),
 			v("hcl-confined", m+"/internal/validate/toolexec", "github.com/zclconf/go-cty/cty"),
+		}},
+		{"trust-core-no-llm", []Violation{
+			// ADR 0017: the Trust Core never imports internal/llm;
+			// internal/intent is outside it.
+			v("trust-core-no-llm", m+"/internal/evidence", m+"/internal/llm/redact"),
+			v("trust-core-no-llm", m+"/internal/verify/smt", m+"/internal/llm"),
+		}},
+		{"verify-no-cloud", []Violation{
+			// ADR 0017: no cloud SDK nor HTTP in the verifier; the
+			// inventory adapters are outside it.
+			v("verify-no-cloud", m+"/internal/verify/adapters/z3", "github.com/aws/aws-sdk-go-v2/service/ec2"),
+			v("verify-no-cloud", m+"/internal/verify/smt", "net/http"),
+		}},
+		{"verify-adapters", []Violation{
+			// ADR 0017 D5: only the Z3 adapter reaches internal/validate.
+			v("verify-adapters", m+"/internal/verify/smt", m+"/internal/validate/toolexec"),
 		}},
 	}
 	if len(cases) != len(defaultRuleNames()) {
