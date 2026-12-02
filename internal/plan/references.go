@@ -40,8 +40,8 @@ type configResource struct {
 // configReferences maps the configuration address of each resource (module
 // path without instance keys, then type.name) to its references by
 // top-level attribute.
-func configReferences(raw json.RawMessage) (map[string]map[string][]string, error) {
-	out := map[string]map[string][]string{}
+func configReferences(raw json.RawMessage) (map[string]configEntry, error) {
+	out := map[string]configEntry{}
 	if len(raw) == 0 {
 		return out, nil
 	}
@@ -60,7 +60,16 @@ func configReferences(raw json.RawMessage) (map[string]map[string][]string, erro
 	return out, nil
 }
 
-func walkModule(m configModule, prefix string, depth int, out map[string]map[string][]string) error {
+// configEntry is what the configuration of a resource tells: the resources
+// each attribute references, and the attributes and blocks it writes
+// (obligation (jd): a dynamic block is never among them, the static gate
+// refuses one for the rule lists the iac pack reads).
+type configEntry struct {
+	refs       map[string][]string
+	configured []string
+}
+
+func walkModule(m configModule, prefix string, depth int, out map[string]configEntry) error {
 	if depth > maxModuleDepth {
 		return invalid("modules nested too deep")
 	}
@@ -78,7 +87,7 @@ func walkModule(m configModule, prefix string, depth int, out map[string]map[str
 				refs[attr] = slices.Sorted(maps.Keys(set))
 			}
 		}
-		out[prefix+r.Address] = refs
+		out[prefix+r.Address] = configEntry{refs: refs, configured: slices.Sorted(maps.Keys(r.Expressions))}
 	}
 	for name, call := range m.ModuleCalls {
 		if !callNameRe.MatchString(name) {

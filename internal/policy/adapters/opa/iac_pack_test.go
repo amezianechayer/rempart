@@ -393,6 +393,15 @@ func planOf(t *testing.T, in policy.IaCInput) plan.Plan {
 			after["root_block_device"] = []any{map[string]any{"encrypted": val(r.Encrypted)}}
 		case "aws_ebs_volume":
 			after["encrypted"] = val(r.Encrypted)
+		case "aws_launch_template":
+			after["block_device_mappings"] = []any{map[string]any{"device_name": "/dev/xvda", "ebs": []any{map[string]any{"encrypted": strconv.FormatBool(val(r.Encrypted))}}}}
+			after["network_interfaces"] = []any{map[string]any{"associate_public_ip_address": strconv.FormatBool(val(r.PublicIP))}}
+		case "aws_eks_node_group":
+			if len(r.Ingress) > 0 {
+				after["remote_access"] = []any{map[string]any{"ec2_ssh_key": "k", "source_security_group_ids": []any{}}}
+			}
+		case "azurerm_kubernetes_cluster_node_pool":
+			after["host_encryption_enabled"] = val(r.Encrypted)
 		case "azurerm_kubernetes_cluster":
 			after["local_account_disabled"] = val(r.LocalAccountsDisabled)
 			after["private_cluster_enabled"] = !val(r.PublicEndpoint)

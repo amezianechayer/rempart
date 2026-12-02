@@ -129,13 +129,13 @@ var extractors = map[string]extractor{
 	"aws_iam_openid_connect_provider":   {kind: "iam_provider", cloud: "aws", taggable: true},
 	"aws_iam_user":                      {kind: "iam_user", cloud: "aws", taggable: true},
 	"aws_eks_cluster":                   {kind: "cluster", cloud: "aws", taggable: true, facts: awsEKS},
-	"aws_eks_node_group":                {kind: "node_pool", cloud: "aws", taggable: true},
+	"aws_eks_node_group":                {kind: "node_pool", cloud: "aws", taggable: true, facts: awsNodeGroup},
 	"aws_eks_addon":                     {kind: "cluster_addon", cloud: "aws", taggable: true},
 	"aws_eks_access_entry":              {kind: "cluster_access", cloud: "aws", taggable: true},
 	"aws_eks_access_policy_association": {kind: "cluster_access", cloud: "aws"},
 	"aws_instance":                      {kind: "vm", cloud: "aws", taggable: true, facts: awsInstance},
 	"aws_ebs_volume":                    {kind: "disk", cloud: "aws", taggable: true, facts: func(r plan.Resource, o *IaCResource) { o.Encrypted = b(boolAt(r, "encrypted") == yes) }},
-	"aws_launch_template":               {kind: "vm_template", cloud: "aws", taggable: true},
+	"aws_launch_template":               {kind: "vm_template", cloud: "aws", taggable: true, facts: awsLaunchTemplate},
 	// Azure
 	"azurerm_resource_group":                            {kind: "group", cloud: "azure", taggable: true},
 	"azurerm_virtual_network":                           {kind: "network", cloud: "azure", taggable: true},
@@ -150,7 +150,7 @@ var extractors = map[string]extractor{
 	"azurerm_linux_virtual_machine":                     {kind: "vm", cloud: "azure", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.Encrypted = b(true); o.PublicIP = b(false) }},
 	"azurerm_managed_disk":                              {kind: "disk", cloud: "azure", taggable: true, facts: func(_ plan.Resource, o *IaCResource) { o.Encrypted = b(true) }},
 	"azurerm_kubernetes_cluster":                        {kind: "cluster", cloud: "azure", taggable: true, facts: azureAKS},
-	"azurerm_kubernetes_cluster_node_pool":              {kind: "node_pool", cloud: "azure", taggable: true},
+	"azurerm_kubernetes_cluster_node_pool":              {kind: "node_pool", cloud: "azure", taggable: true, facts: azureNodePool},
 	"azurerm_key_vault":                                 {kind: "key_vault", cloud: "azure", taggable: true},
 	"azurerm_key_vault_key":                             {kind: "key", cloud: "azure", taggable: true, facts: func(r plan.Resource, o *IaCResource) { o.KeyRotation = b(len(listAt(r, "rotation_policy")) > 0) }},
 	"azurerm_log_analytics_workspace":                   {kind: "log_group", cloud: "azure", taggable: true},
@@ -232,6 +232,7 @@ func NewIaCInput(p plan.Plan, c IaCContext) (IaCInput, error) {
 		}
 	}
 	inheritAttachedPolicies(in.Resources, unknownARN)
+	inheritNodeGroupEncryption(in.Resources)
 	markInternet(in.Resources)
 	return in, nil
 }
@@ -279,6 +280,15 @@ const (
 // time (after_unknown mirrors the value: a true leaf is unknown).
 func unknownAt(r plan.Resource, attr string) bool {
 	return unknownPath(r.AfterUnknown, attr)
+}
+
+// writtenUnknown is unknownAt for a rule list the provider also computes
+// from separate resources (obligation (jd)): unknown and not written by the
+// configuration, it is that computed value, empty here (the separate
+// resources are judged on their own); written, or with an unknown
+// configuration, the least safe reading.
+func writtenUnknown(r plan.Resource, attr string) bool {
+	return unknownAt(r, attr) && (r.Configured == nil || slices.Contains(r.Configured, attr))
 }
 
 // unknownPath follows path in an after_unknown tree, through every element
@@ -427,7 +437,7 @@ func portRange(m map[string]any, from, to string) (int, int) {
 }
 
 func awsSecurityGroup(r plan.Resource, o *IaCResource) {
-	if unknownAt(r, "ingress") {
+	if writtenUnknown(r, "ingress") {
 		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
 		return
 	}
@@ -495,6 +505,88 @@ func awsEKS(r plan.Resource, o *IaCResource) {
 	}
 	audit := !unknownAt(r, "enabled_cluster_log_types") && slices.Contains(stringsIn(r.After["enabled_cluster_log_types"]), "audit")
 	o.AuditLog = b(audit)
+}
+
+// stringBool reads a boolean the AWS provider stores as a string in launch
+// templates ("true", "false"), or as a boolean.
+func stringBool(v any) tri {
+	switch v {
+	case true, "true":
+		return yes
+	case false, "false":
+		return no
+	}
+	return unknown
+}
+
+// awsLaunchTemplate (obligation (jf)): encrypted only when there is at least
+// one mapping and every mapping is an EBS volume known encrypted (without a
+// mapping, the volumes of the image, unknown); public when an interface asks
+// for a public address or does not say so.
+func awsLaunchTemplate(r plan.Resource, o *IaCResource) {
+	maps := listAt(r, "block_device_mappings")
+	encrypted := len(maps) > 0 && !unknownPath(r.AfterUnknown, "block_device_mappings", "ebs", "encrypted")
+	for _, x := range maps {
+		m, _ := x.(map[string]any)
+		ebs, _ := m["ebs"].([]any)
+		if len(ebs) == 0 {
+			encrypted = false
+			continue
+		}
+		for _, e := range ebs {
+			em, _ := e.(map[string]any)
+			if stringBool(em["encrypted"]) != yes {
+				encrypted = false
+			}
+		}
+	}
+	o.Encrypted = b(encrypted)
+	public := unknownPath(r.AfterUnknown, "network_interfaces", "associate_public_ip_address")
+	for _, x := range listAt(r, "network_interfaces") {
+		m, _ := x.(map[string]any)
+		if stringBool(m["associate_public_ip_address"]) != no {
+			public = true
+		}
+	}
+	o.PublicIP = b(public)
+}
+
+// awsNodeGroup (obligation (jf)): remote access without a source group
+// opens SSH to the whole Internet (EKS opens port 22 to 0.0.0.0/0), unknown
+// remote access too; encrypted only through an encrypted launch template of
+// the plan (inheritNodeGroupEncryption).
+func awsNodeGroup(r plan.Resource, o *IaCResource) {
+	ssh := []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 22, ToPort: 22, Protocol: "tcp"}}
+	switch ra := firstObject(r, "remote_access"); {
+	case unknownAt(r, "remote_access"):
+		o.Ingress = ssh
+	case ra != nil && len(stringsIn(ra["source_security_group_ids"])) == 0:
+		o.Ingress = ssh
+	}
+	o.Encrypted = b(false)
+}
+
+// azureNodePool (obligation (jf)): encrypted with host encryption.
+func azureNodePool(r plan.Resource, o *IaCResource) {
+	o.Encrypted = b(boolAt(r, "host_encryption_enabled") == yes)
+}
+
+// inheritNodeGroupEncryption gives a node group whose launch_template
+// references exactly one launch template of the plan its encryption.
+func inheritNodeGroupEncryption(rs []IaCResource) {
+	byAddr := map[string]IaCResource{}
+	for _, r := range rs {
+		byAddr[r.Address] = r
+	}
+	for i, r := range rs {
+		refs := r.Refs["launch_template"]
+		if r.Type != "aws_eks_node_group" || len(refs) != 1 {
+			continue
+		}
+		if t, ok := byAddr[refs[0]]; ok && t.Type == "aws_launch_template" && t.Encrypted != nil {
+			rs[i].Encrypted = b(*t.Encrypted)
+		}
+	}
 }
 
 func awsInstance(r plan.Resource, o *IaCResource) {
@@ -566,7 +658,7 @@ func awsIAMPolicy(r plan.Resource, o *IaCResource) {
 
 func awsIAMRole(r plan.Resource, o *IaCResource) {
 	anyA, anyR := false, false
-	if unknownAt(r, "inline_policy") {
+	if writtenUnknown(r, "inline_policy") {
 		anyA, anyR = true, true
 	}
 	for _, x := range listAt(r, "inline_policy") {
@@ -576,7 +668,7 @@ func awsIAMRole(r plan.Resource, o *IaCResource) {
 		anyA, anyR = anyA || a, anyR || res
 	}
 	// Managed policies attached by ARN (review of M3-T03b).
-	if unknownAt(r, "managed_policy_arns") {
+	if writtenUnknown(r, "managed_policy_arns") {
 		anyA, anyR = true, true
 	}
 	for _, arn := range stringsIn(r.After["managed_policy_arns"]) {
@@ -771,7 +863,7 @@ func azureNSGRule(r plan.Resource, o *IaCResource) {
 }
 
 func azureNSG(r plan.Resource, o *IaCResource) {
-	if unknownAt(r, "security_rule") {
+	if writtenUnknown(r, "security_rule") {
 		o.Ingress = []IngressRule{{CIDRs: []string{anyIPv4}, FromPort: 0, ToPort: 65535, Protocol: "all"}}
 		return
 	}
@@ -825,14 +917,14 @@ func azureDiagnostic(r plan.Resource, o *IaCResource) {
 
 // factKinds are the kinds that may carry each optional fact.
 var factKinds = map[string][]string{
-	"ingress":                 {"firewall", "firewall_rule"},
+	"ingress":                 {"firewall", "firewall_rule", "node_pool"},
 	"public_endpoint":         {"cluster"},
 	"public_cidrs":            {"cluster"},
 	"local_accounts_disabled": {"cluster"},
 	"audit_log":               {"cluster", "diagnostic"},
-	"encrypted":               {"vm", "disk"},
+	"encrypted":               {"vm", "disk", "vm_template", "node_pool"},
 	"key_rotation":            {"key"},
-	"public_ip":               {"vm", "nic", "public_ip"},
+	"public_ip":               {"vm", "nic", "public_ip", "vm_template"},
 	"allow_any_action":        {"iam_policy", "iam_role", "iam_attachment"},
 	"allow_any_resource":      {"iam_policy", "iam_role", "iam_attachment"},
 }

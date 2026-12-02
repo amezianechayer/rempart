@@ -88,16 +88,22 @@ var (
 			attrs:  []string{"alias", "subscription_id", "tenant_id", "resource_provider_registrations", "storage_use_azuread", "use_cli", "use_msi"},
 			blocks: []string{"features"},
 		},
-		"helm": {attrs: []string{"alias"}, blocks: []string{"kubernetes"}},
+		// helm 3.x: kubernetes is an attribute holding an object (obligation
+		// (jj)), its keys in providerObjects.
+		"helm": {attrs: []string{"alias", "kubernetes"}},
 	}
 
 	// providerNested are the attributes admitted in a nested block of a
 	// provider; a nil list admits the whole body (azurerm features).
 	providerNested = map[string][]string{
 		"default_tags": {"tags"},
-		"kubernetes":   {"host", "cluster_ca_certificate"},
 		"features":     nil,
 	}
+
+	// providerObjects are the provider attributes that hold an object, with
+	// the closed list of its keys: no kubeconfig of the host, no token, no
+	// exec (obligation (jj)).
+	providerObjects = map[string][]string{"kubernetes": {"host", "cluster_ca_certificate"}}
 
 	// providerForcedFalse are the attributes a provider block must set to the
 	// literal false (obligation (it), T177): azurerm never authenticates
@@ -605,6 +611,35 @@ func (g *gate) checkRuleGroup(e entry, b *hclsyntax.Block, address string) {
 	g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "attachment of a rule to its group outside a bare reference, a variable or a literal")
 }
 
+// objectKeysIn reports whether expr is an object constructor whose keys are
+// bare names in keys.
+func objectKeysIn(expr hclsyntax.Expression, keys []string) bool {
+	obj, ok := expr.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return false
+	}
+	for _, item := range obj.Items {
+		k, ok := item.KeyExpr.(*hclsyntax.ObjectConsKeyExpr)
+		if !ok || k.ForceNonLiteral {
+			return false
+		}
+		name := hcl.ExprAsKeyword(k.Wrapped)
+		if name == "" || !slices.Contains(keys, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// dynamicRuleLists are the rule lists the iac pack reads, per resource type:
+// a dynamic block is never in the configuration of the plan, it would read
+// as a list the provider computes (obligation (jd)).
+var dynamicRuleLists = map[string][]string{
+	"aws_iam_role":                   {"inline_policy"},
+	"aws_security_group":             {"ingress", "egress"},
+	"azurerm_network_security_group": {"security_rule"},
+}
+
 // checkFunctions refuses every call of a function outside the closed list,
 // provider functions included.
 func (g *gate) checkFunctions(file string, body *hclsyntax.Body) {
@@ -647,6 +682,9 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 			}
 			if name == "provisioner" || name == "connection" {
 				g.add(CodeStaticBlock, e.path, nb.TypeRange.Start.Line, address, "provisioner or connection")
+			}
+			if nb.Type == "dynamic" && len(b.Labels) > 0 && slices.Contains(dynamicRuleLists[b.Labels[0]], name) {
+				g.add(CodeStaticBlock, e.path, nb.TypeRange.Start.Line, address, "dynamic block of a rule list the iac pack reads")
 			}
 		}
 	case "data":
@@ -733,6 +771,10 @@ func (g *gate) checkProvider(e entry, b *hclsyntax.Block, address string) {
 	for _, a := range sortedAttributes(b.Body) {
 		if !slices.Contains(body.attrs, a.Name) {
 			g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "provider attribute outside the closed list")
+			continue
+		}
+		if keys, ok := providerObjects[a.Name]; ok && !objectKeysIn(a.Expr, keys) {
+			g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "provider object attribute outside its closed keys")
 		}
 	}
 	for _, name := range providerForcedFalse[b.Labels[0]] {

@@ -11,7 +11,7 @@ import data.rempart.iac.lib
 #   frameworks: {}
 deny contains f if {
 	some r in input.resources
-	r.kind in {"firewall", "firewall_rule"}
+	r.kind in {"firewall", "firewall_rule", "node_pool"}
 	some rule in r.ingress
 
 	# The fact internet is computed in Go (review of M3-T03b): a public

@@ -76,6 +76,10 @@ type Resource struct {
 	// resources it references, from configuration (decision 1 of the plan
 	// of M3-T03b): sorted, without attribute or instance key.
 	References map[string][]string
+	// Configured lists the sorted top-level attributes and blocks the
+	// configuration of the resource writes (obligation (jd)); nil when the
+	// plan has no configuration for it (unknown, read the least safe way).
+	Configured []string
 }
 
 var (
@@ -155,7 +159,12 @@ func Decode(b []byte) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		r.References = refs[configAddress(r)]
+		if e, ok := refs[configAddress(r)]; ok {
+			r.References, r.Configured = e.refs, e.configured
+			if r.Configured == nil {
+				r.Configured = []string{}
+			}
+		}
 		key := r.Address + "\x00" + r.Deposed
 		if seen[key] {
 			return Plan{}, invalid("address repeated")

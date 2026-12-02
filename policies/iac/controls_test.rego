@@ -138,3 +138,21 @@ test_k8s_002_ko if lib.ko("K8S-002", lib.patch("aws_eks_cluster.c", {"audit_log"
 test_k8s_002_ko_aks if lib.ko("K8S-002", lib.without("azurerm_monitor_diagnostic_setting.a"))
 
 test_k8s_002_ko_aks_other_category if lib.ko("K8S-002", lib.patch("azurerm_monitor_diagnostic_setting.a", {"audit_log": false}))
+
+# Obligation (jf): launch templates and node groups.
+test_iac_002_ok_launch_template if lib.ok("IAC-002", lib.plus(lib.res("aws_launch_template.t", "aws_launch_template", "vm_template", "aws", {"encrypted": true, "public_ip": false})))
+
+test_iac_002_ko_launch_template if lib.ko("IAC-002", lib.plus(lib.res("aws_launch_template.t", "aws_launch_template", "vm_template", "aws", {"encrypted": false, "public_ip": false})))
+
+test_iac_006_ok_launch_template if lib.ok("IAC-006", lib.plus(lib.res("aws_launch_template.t", "aws_launch_template", "vm_template", "aws", {"encrypted": true, "public_ip": false})))
+
+test_iac_006_ko_launch_template if lib.ko("IAC-006", lib.plus(lib.res("aws_launch_template.t", "aws_launch_template", "vm_template", "aws", {"encrypted": true, "public_ip": true})))
+
+test_iac_002_ko_node_group if lib.ko("IAC-002", lib.plus(lib.res("aws_eks_node_group.n", "aws_eks_node_group", "node_pool", "aws", {"encrypted": false})))
+
+test_iac_001_ko_node_group_ssh if lib.ko("IAC-001", lib.plus(lib.res(
+	"aws_eks_node_group.n", "aws_eks_node_group", "node_pool", "aws",
+	{"encrypted": false, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 22, "to_port": 22, "protocol": "tcp", "internet": true}]},
+)))
+
+test_iac_001_ok_node_group_no_remote_access if lib.ok("IAC-001", lib.plus(lib.res("aws_eks_node_group.n", "aws_eks_node_group", "node_pool", "aws", {"encrypted": false})))
