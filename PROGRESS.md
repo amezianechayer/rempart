@@ -2,6 +2,21 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P1 close, étapes 2 à 4, revue et acceptation (Claude Code)
+
+- **Livré** : `internal/verify/smt` (script déterministe, lecture stricte) ; adaptateur `internal/verify/adapters/z3` ; tests du vrai Z3 ; règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.
+- **Revue de sécurité** : PASS (2 moyens, 6 bas, datés (jr) à (jy) dans `docs/STATUS.md`). **Acceptation** : PASS.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `make -f Makefile verify-quick` | rc=0 |
+  | `REMPART_REQUIRE_SANDBOX=1 go test ./internal/verify/adapters/z3/` (faux outil) | 6 PASS |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/verify/adapters/z3/ -run '^TestZ3Real'` | 5 PASS |
+  | archtest `Test(TrustCoreNoLLM\|VerifyNoCloud\|VerifyAdapters\|ExecConfined\|ToolexecHelperFirst)` | 5 PASS |
+  | `go list -deps ./internal/verify/...` vers llm, AWS, Azure | 0 |
+  | `make -f Makefile verify` | rc=2, seule la régression design connue avant P1 (H3-design bis) |
+
 ## 2026-12-02 : M3P P1 étape 1, verrou version 3 et Z3 5.4.1 (Claude Code)
 
 - **ADR 0017 accepté** (toutes recommandations, P5b ajoutée).

@@ -39,13 +39,8 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 ## Prochaine tâche (après H-0017)
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
-2. **M3P P1 `smt-toolchain`, en cours.** ADR 0017 accepté le 2026-12-02 (toutes recommandations, P5b ajoutée).
-   - **Étape 1, faite** : verrou en version 3 avec Z3 5.4.1, `LoadTools`, `TestSolverPinned`.
-   - **Étape 2, faite** : `internal/verify/smt` (script déterministe, lecture stricte).
-   - **Étape 3, faite** : adaptateur `internal/verify/adapters/z3` (faux outil, isolation exigée) ; `toolexec` admet le seul nom `obligation.smt2`.
-   - **Étape 4, faite** : `TestZ3Real*` (vrai Z3) et règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`. Reste : revue sécurité, acceptation, clôture de P1.
-   - Critères : section « Vérifications exécutables par tâche », P1, de l'ADR 0017. Revue de sécurité et acceptation à la fin de P1.
-3. Puis P2 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
+2. **M3P P1 `smt-toolchain` : close le 2026-12-02** (revue PASS, acceptation PASS). Obligations (jr) à (jy) dans `docs/STATUS.md` : (jr), (jt), (jv), (jw), (jx), (jy) se traitent dans P2, (jr) en premier (type scellé `smt.Obligation` avant `Compile`).
+3. **Prochaine tâche : P2 `formal-model`** (ADR 0017, section P2 ; garde de taille P2a/P2b). Puis P3 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
 
 ## Travaux suspendus (ne pas reprendre avant la fin de M3P)
 
