@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,6 +167,9 @@ func (z *Z3) check(ctx context.Context, script []byte, checks int, withValues fu
 	return withVals, nil
 }
 
+// stepRe reads the code of the failed step of the isolation helper.
+var stepRe = regexp.MustCompile(`\(step '([a-z0-9])'\)`)
+
 // runFailure names the category of a failed run, from a closed list.
 func runFailure(err error) string {
 	for _, c := range []struct {
@@ -181,6 +185,9 @@ func runFailure(err error) string {
 		{context.Canceled, "canceled"},
 	} {
 		if errors.Is(err, c.err) {
+			if m := stepRe.FindStringSubmatch(err.Error()); m != nil && c.name == "isolation setup" {
+				return c.name + " step " + m[1]
+			}
 			return c.name
 		}
 	}

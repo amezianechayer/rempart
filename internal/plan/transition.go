@@ -102,13 +102,39 @@ func (ix index) lookup(types []string, attr, value string) []string {
 	return slices.Compact(out)
 }
 
+// formRe is a reference to a resource of the module (type.name), with or
+// without one attribute; instance keys removed.
+var formRe = regexp.MustCompile(`^([a-z][a-z0-9_]{0,127}\.[A-Za-z_][A-Za-z0-9_-]{0,127})(\.([a-z_][a-z0-9_]{0,63}))?$`)
+
 // configured returns the resources of types the configuration of attr
-// references, and whether every reference of the attribute names one.
-func (ix index) configured(r Resource, attr string, types []string) ([]string, bool) {
+// references, and whether its value is exactly theirs: every reference of
+// the attribute is R or R.<idAttr> (allow-list, second pass of the review of
+// M3P P2a); a variable, a local, another attribute or anything else leaves
+// the value unknown.
+func (ix index) configured(r Resource, attr string, types []string, idAttr string) ([]string, bool) {
 	if slices.Contains(r.Indirect, attr) {
 		return nil, false
 	}
-	refs := r.References[attr]
+	forms := r.ReferenceForms[attr]
+	if len(forms) == 0 {
+		return nil, false
+	}
+	prefix := ""
+	if r.ModuleAddress != "" {
+		prefix = instanceRe.ReplaceAllString(r.ModuleAddress, "") + "."
+	}
+	seen := map[string]bool{}
+	var refs []string
+	for _, f := range forms {
+		m := formRe.FindStringSubmatch(instanceRe.ReplaceAllString(f, ""))
+		if m == nil || (m[3] != "" && m[3] != idAttr) {
+			return nil, false
+		}
+		if !seen[m[1]] {
+			seen[m[1]] = true
+			refs = append(refs, prefix+m[1])
+		}
+	}
 	var out []string
 	for _, ref := range refs {
 		var hit []string
@@ -130,7 +156,7 @@ func (ix index) configured(r Resource, attr string, types []string) ([]string, b
 func (ix index) ref(r Resource, attr string, types []string, idAttr string) Ref {
 	from := ix.from(r, attr)
 	if UnknownAt(r, attr) {
-		if got, ok := ix.configured(r, attr, types); ok && len(got) == 1 {
+		if got, ok := ix.configured(r, attr, types, idAttr); ok && len(got) == 1 {
 			return Ref{Status: StatusKnown, Address: got[0], From: from}
 		}
 		return Ref{Status: StatusUnknown, From: from}
@@ -162,7 +188,7 @@ func (ix index) refs(r Resource, attr string, types []string, idAttr string) Ref
 	from := ix.from(r, attr)
 	u := r.AfterUnknown[attr]
 	if u == true {
-		if got, ok := ix.configured(r, attr, types); ok {
+		if got, ok := ix.configured(r, attr, types, idAttr); ok {
 			return Refs{Status: StatusKnown, Addresses: got, From: from}
 		}
 		return Refs{Status: StatusUnknown, From: from}
@@ -194,7 +220,7 @@ func (ix index) refs(r Resource, attr string, types []string, idAttr string) Ref
 		}
 	}
 	if unknown > 0 {
-		cfg, ok := ix.configured(r, attr, types)
+		cfg, ok := ix.configured(r, attr, types, idAttr)
 		rest := slices.DeleteFunc(slices.Clone(cfg), func(a string) bool { return slices.Contains(got, a) })
 		if !ok || len(rest) != unknown {
 			status = StatusUnknown
@@ -350,7 +376,8 @@ func (ix index) network(r Resource) *NetworkFacts {
 		SubnetGroup: absentRef(none), Instance: absentRef(none), Gateway: absentRef(none),
 		SecurityGroups: Refs{Status: StatusAbsent, From: none}, Subnets: Refs{Status: StatusAbsent, From: none},
 		PublicIP: Bool{Status: StatusAbsent, From: none}, PublicOnLaunch: Bool{Status: StatusAbsent, From: none},
-		RoutesStatus: StatusAbsent, IngressStatus: StatusAbsent,
+		PublicAddress: Bool{Status: StatusAbsent, From: none},
+		RoutesStatus:  StatusAbsent, IngressStatus: StatusAbsent,
 	}
 	vpc := []string{"aws_vpc"}
 	tables := []string{"aws_route_table", "aws_default_route_table"}
@@ -393,15 +420,22 @@ func (ix index) network(r Resource) *NetworkFacts {
 		n.Subnet = ix.ref(r, "subnet_id", []string{"aws_subnet"}, "id")
 		n.SecurityGroups = ix.instanceGroups(r)
 		n.PublicIP = ix.boolean(r, "associate_public_ip_address")
-		for _, attr := range []string{"launch_template", "network_interface"} {
-			if UnknownAt(r, attr) || len(ListAt(r, attr)) > 0 {
+		for _, attr := range []string{"launch_template", "network_interface", "primary_network_interface"} {
+			if WrittenUnknown(r, attr) || len(ListAt(r, attr)) > 0 {
 				n.Unread = append(n.Unread, attr)
 			}
 		}
+		// A refreshed public address (an elastic IP or an association managed
+		// elsewhere) is public; unknown, it is computed from the facts above.
+		n.PublicAddress = Bool{Status: StatusAbsent, From: ix.from(r, "public_ip")}
+		if ip, ok := r.After["public_ip"].(string); ok && !UnknownAt(r, "public_ip") {
+			n.PublicAddress = Bool{Status: StatusKnown, Value: ip != "", From: ix.from(r, "public_ip")}
+		}
 	case "aws_eip":
 		n.Instance = ix.ref(r, "instance", []string{"aws_instance"}, "id")
-		// Bound through an interface, it may be on any instance.
-		if eni, _ := r.After["network_interface"].(string); eni != "" || UnknownAt(r, "network_interface") {
+		// Bound through an interface, without a known instance, it may be on
+		// any instance.
+		if eni, _ := r.After["network_interface"].(string); n.Instance.Status != StatusKnown && (eni != "" || UnknownAt(r, "network_interface")) {
 			n.Instance = Ref{Status: StatusUnknown, From: ix.from(r, "network_interface")}
 		}
 	case "aws_db_instance":

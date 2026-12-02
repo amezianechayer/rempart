@@ -70,6 +70,7 @@ type configEntry struct {
 	refs       map[string][]string
 	configured []string
 	indirect   []string
+	forms      map[string][]string
 }
 
 func walkModule(m configModule, prefix string, depth int, out map[string]configEntry) error {
@@ -81,12 +82,16 @@ func walkModule(m configModule, prefix string, depth int, out map[string]configE
 			return invalid("configuration resource address")
 		}
 		refs := map[string][]string{}
+		forms := map[string][]string{}
 		var indirect []string
 		for attr, expr := range r.Expressions {
 			set := map[string]bool{}
 			through := false
 			if err := collect(expr, prefix, set, &through, 0); err != nil {
 				return err
+			}
+			if f := referenceForms(expr); len(f) > 0 {
+				forms[attr] = f
 			}
 			if len(set) > 0 {
 				refs[attr] = slices.Sorted(maps.Keys(set))
@@ -96,7 +101,7 @@ func walkModule(m configModule, prefix string, depth int, out map[string]configE
 			}
 		}
 		slices.Sort(indirect)
-		out[prefix+r.Address] = configEntry{refs: refs, configured: slices.Sorted(maps.Keys(r.Expressions)), indirect: indirect}
+		out[prefix+r.Address] = configEntry{refs: refs, configured: slices.Sorted(maps.Keys(r.Expressions)), indirect: indirect, forms: forms}
 	}
 	for name, call := range m.ModuleCalls {
 		if !callNameRe.MatchString(name) {
@@ -162,6 +167,45 @@ func collect(raw json.RawMessage, prefix string, set map[string]bool, through *b
 		}
 	}
 	return nil
+}
+
+// referenceForms returns, sorted, every string of the references lists of
+// an expression, whatever it names (bounded by the depth of the plan).
+func referenceForms(raw json.RawMessage) []string {
+	set := map[string]bool{}
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > maxDepth {
+			return
+		}
+		switch x := v.(type) {
+		case []any:
+			for _, e := range x {
+				walk(e, depth+1)
+			}
+		case map[string]any:
+			for k, e := range x {
+				if k == "references" {
+					if l, ok := e.([]any); ok {
+						for _, r := range l {
+							if s, ok := r.(string); ok {
+								set[s] = true
+							}
+						}
+					}
+					continue
+				}
+				if k != "constant_value" {
+					walk(e, depth+1)
+				}
+			}
+		}
+	}
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		walk(v, 0)
+	}
+	return slices.Sorted(maps.Keys(set))
 }
 
 // configAddress is the configuration address of a resource of the plan: its

@@ -1,6 +1,6 @@
 # Limites du modèle formel (M3P)
 
-Ces limites sont voulues et testées. Aucune ne conclut à `VERIFIED` à tort : chacune donne soit une sur-approximation (plus d'expositions possibles, donc des `VIOLATED` ou `UNSUPPORTED` en trop), soit un `UNSUPPORTED` ou un `ERROR` explicite.
+Ces limites sont voulues et testées. Chacune donne soit une sur-approximation (plus d'expositions possibles, donc des `VIOLATED` ou `UNSUPPORTED` en trop), soit un `UNSUPPORTED` ou un `ERROR` explicite, soit une **hypothèse affichée dans chaque rapport** (`Report.Assumptions`), sous laquelle seule un `VERIFIED` vaut.
 
 ## Périmètre
 
@@ -14,13 +14,16 @@ Ces limites sont voulues et testées. Aucune ne conclut à `VERIFIED` à tort : 
 
 ## Lecture du plan
 
-- Une référence inconnue (valeur calculée à l'application) est lue par les références de la configuration seulement si elles nomment exactement les ressources attendues et si l'expression de l'attribut ne passe par aucun `local.`, `module.`, `each.` ni `data.` ; sinon elle est libre. Hypothèse restante : une expression conditionnelle sur une variable liste les ressources de ses deux branches (une référence unique est donc la valeur).
+- Une référence inconnue (valeur calculée à l'application) n'est lue par la configuration que si **toutes** les références de l'attribut sont `R` ou `R.<identifiant>` d'une même ressource `R` (liste d'admission) ; toute variable (racine ou module), tout local, tout autre attribut de `R` ou toute autre référence la laisse libre. Hypothèse restante : une fonction ou un littéral appliqué au seul `R.<identifiant>` (sans autre référence) n'en change pas la valeur.
 - Un identifiant connu qui ne désigne aucune ressource du plan est inconnu (libre).
 - Un groupe de sécurité hors du plan (identifiant non résolu) et le groupe par défaut du VPC (instance ou base sans groupe) portent une règle ouverte (tous protocoles, tous ports, toute source) gardée par un atome : jamais une instance fermée en silence. Un groupe source hors du plan peut contenir tout nœud.
 - Une EIP posée par `network_interface` peut viser toute instance (référence libre). Les attributs d'instance hors modèle qui peuvent ouvrir un flux (`network_interface`, `launch_template`) sont des écarts additifs.
 - La résolution par nom (`db_subnet_group_name`, `security_groups`) ignore la région et l'alias du fournisseur (obligation (jz)).
 - Une sélection par adresse suit `previous_address` (bloc `moved`) ; une adresse sélectionnée absente des deux instantanés rend l'invariant `UNSUPPORTED`. Un remplacement à une autre adresse sans l'étiquette sélectionnée échappe encore à la sélection collante (obligation (kb)).
 - Un plan marqué incomplet (`complete: false`) n'est jamais vérifié.
+- Adresse publique d'une instance : `associate_public_ip_address`, `map_public_ip_on_launch` du sous-réseau, une EIP du plan qui la désigne, ou un `public_ip` rafraîchi non vide ; un `public_ip` inconnu (calculé à la création) ne dit rien de plus que ces faits.
+- **Hypothèse affichée** (`AssumptionAssociations`) : les associations de tables de routage sont celles du plan ; une association gérée par une autre pile pour un sous-réseau existant n'est pas vue (levée par l'état observé, M5, obligation (kd)).
+- Une table par défaut (`aws_default_route_table`) n'est la table principale que si `main_route_table_id` du VPC la désigne ; une table principale hors du plan laisse l'atome de route libre.
 
 ## Abaissement et encodage
 

@@ -359,15 +359,22 @@ func (lw *lowering) routed(sub plan.Ref) []cond {
 				n := d.Network
 				switch {
 				case n.VPC.Status.Known() && n.VPC.Address == vpc.Address:
+					// A default table is the main table only when the VPC says
+					// so (main_route_table_id, below).
 					tables = append(tables, table{plan.Ref{Status: plan.StatusKnown, Address: d.Address, From: n.VPC.From}, lw.known(n.VPC.From)})
-					knownMain = true
 				case n.VPC.Status.Free():
 					tables = append(tables, table{plan.Ref{Status: plan.StatusKnown, Address: d.Address, From: n.VPC.From}, lw.free("default_table_vpc", n.VPC.From, vpc.Address)})
 				}
 			}
-			if v := lw.net(vpc.Address); v != nil && v.RouteTable.Status.Known() {
-				tables = append(tables, table{v.RouteTable, lw.known(v.RouteTable.From)})
-				knownMain = true
+			if v := lw.net(vpc.Address); v != nil {
+				switch {
+				case v.RouteTable.Status.Known():
+					tables = append(tables, table{v.RouteTable, lw.known(v.RouteTable.From)})
+					knownMain = true
+				case v.RouteTable.Status.Free():
+					// The main table of the VPC is outside the plan.
+					knownMain = false
+				}
 			}
 		}
 		if !knownMain {
@@ -474,6 +481,9 @@ func (lw *lowering) public(x string) []cond {
 		return lw.boolAlts(n.PublicIP, "public_ip")
 	}
 	out := lw.boolAlts(n.PublicIP, "public_ip")
+	if n.PublicAddress.Status.Known() && n.PublicAddress.Value {
+		out = append(out, lw.known(n.PublicAddress.From))
+	}
 	if n.PublicIP.Status == plan.StatusAbsent {
 		if n.Subnet.Status.Known() {
 			if s := lw.net(n.Subnet.Address); s != nil {

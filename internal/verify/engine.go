@@ -45,6 +45,9 @@ func Worst(a, b Status) Status {
 const (
 	AssumptionPriorState = "reference state: the prior state of the plan"
 	AssumptionPivot      = "transitive paths assume every intermediate node can pivot"
+	// AssumptionAssociations: an association managed outside the plan is not
+	// seen (second pass of the review of M3P P2a; the observed state, M5).
+	AssumptionAssociations = "route table associations: those of the plan only"
 )
 
 // Fixed reasons of a status other than VERIFIED and VIOLATED.
@@ -249,7 +252,7 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 	n, nerr := LowerNetwork(candidate)
 	r := Report{
 		Status: StatusVerified, InvariantSetSHA256: set.SHA256(), Solver: e.solver.Info(),
-		Assumptions: []string{AssumptionPriorState, AssumptionPivot}, Coverage: n.Coverage,
+		Assumptions: []string{AssumptionPriorState, AssumptionPivot, AssumptionAssociations}, Coverage: n.Coverage,
 		Invariants: []InvariantResult{}, Obligations: []Obligation{},
 	}
 	cs := compileAll(set, prior, candidate, n, nerr)

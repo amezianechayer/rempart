@@ -90,6 +90,11 @@ type Resource struct {
 	// value is never read from the references of the configuration (review
 	// of M3P P2a).
 	Indirect []string
+	// ReferenceForms maps a top-level attribute to every reference of its
+	// configuration, as written (variables, locals, attributes included):
+	// the allow-list reading of an unknown value (second pass of the review
+	// of M3P P2a).
+	ReferenceForms map[string][]string
 	// PreviousAddress is the address of the resource before a moved block
 	// (empty when it did not move).
 	PreviousAddress string
@@ -185,7 +190,7 @@ func Decode(b []byte) (Plan, error) {
 			return Plan{}, err
 		}
 		if e, ok := refs[configAddress(r)]; ok {
-			r.References, r.Configured, r.Indirect = e.refs, e.configured, e.indirect
+			r.References, r.Configured, r.Indirect, r.ReferenceForms = e.refs, e.configured, e.indirect, e.forms
 			if r.Configured == nil {
 				r.Configured = []string{}
 			}

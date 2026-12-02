@@ -2,6 +2,19 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a, deux passes de revue sécurité corrigées (Claude Code)
+
+- **Revue** : première passe BLOCK (4 hauts), seconde passe BLOCK (3 hauts de même famille), tous corrigés et reproduits par des tests d'intégration sur le vrai Z3 ; troisième passe à faire.
+- **H4 réfutée**, amendement 11 de l'ADR 0017 accepté par l'humain (IAM par automates en Go).
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/plan/... ./internal/policy/... ./internal/verify/... -count=1` | ok |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -p 1 -tags=integration ./internal/verify/... -count=1` | ok (41 s) |
+  | `make -f Makefile opa-test` | PASS 226/226 |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycles 4 à 6 et critères (Claude Code)
 
 - **Livré** : grammaire SMT à portées et valeurs par `check-sat` ; encodage SMT de `reach` et corpus partagé ; concordance (212 modèles) ; moteur, statuts, contre-exemples ; scénarios 01, 02, 14 ; documents du modèle et de ses limites. P7 retirée et méthode allégée, par décision humaine.

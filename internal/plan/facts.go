@@ -125,6 +125,7 @@ type NetworkFacts struct {
 	SecurityGroups Refs // instance, database
 	Subnets        Refs // database subnet group
 	PublicIP       Bool // instance, database
+	PublicAddress  Bool // instance: a refreshed public_ip, known non-empty
 	PublicOnLaunch Bool // subnet
 	Routes         []Route
 	RoutesStatus   Status

@@ -210,6 +210,12 @@ Utilisateur ↔ API ; plan de contrôle ↔ fournisseur LLM ; plan de contrôle 
 | T221 | Non-monotonie de l'abaissement : ajouter une ressource à attribut inconnu supprime une alternative libre | T | Alternative libre de la table principale conservée tant qu'aucune table principale connue n'est établie ; propriété « ajouter une ressource n'ôte aucun saut » | `TestFreeMainAssociationKeepsAlternative`, `TestLoweringAddResourceMonotone`, `TestUnknownMainAssociationNeverHides` |
 | T222 | Échappement de cible par renommage (`moved`) ou sélection par adresse devenue vide (vacuité de sélection) | T, E | `previous_address` suivi ; adresse sélectionnée absente : `UNSUPPORTED` ; remplacement sans étiquette : obligation (kb) | `TestTargetsFollowMovedAddress` |
 | T223 | Retrait d'un refus par défaut dans la porte IaC (nouvel extracteur sans contrôle) | T | Chaque extracteur ajouté dit quels contrôles couvrent sa sorte ; `managed_db` lu par IAC-002 et IAC-006 | `test_iac_006_ko_public_db`, `test_iac_002_ko_db`, `TestIaCRegoCasesRecomputed` |
+| T224 | Résolution par la configuration trompée par une variable (de module ou de racine), un autre attribut de la ressource ou une branche littérale (T220 étendue) | T | Liste d'admission : toutes les références de l'attribut sont `R` ou `R.<identifiant>` d'une même ressource ; sinon libre | `TestConfigurationAllowList`, `TestModuleVariableNeverResolves`, `TestConditionalLiteralNeverResolves` |
+| T225 | Table principale établie à tort par `aws_default_route_table` alors que `main_route_table_id` du VPC désigne une table hors plan | T | Table par défaut principale seulement si le VPC la désigne ; table principale hors plan : alternative libre | `TestDefaultTableNeverHidesOutsideMain` |
+| T226 | Adresse publique rafraîchie non lue (`public_ip` d'instance issu d'une EIP ou d'une association gérée ailleurs) ; T219 complétée | T, I | `public_ip` connu non vide : alternative publique ; `primary_network_interface` non lu : écart additif | `TestConfigurationAllowList`, `TestPublicIPNeverUnread` |
+| T227 | Association explicite d'un sous-réseau existant gérée hors du plan, invisible | T | Hypothèse affichée dans chaque rapport (`AssumptionAssociations`) jusqu'à l'état observé (M5, obligation (kd)) | `TestAssociationOutsidePlanAssumed` |
+
+T224 à T227 insérées le 2026-12-02 sur la seconde passe de revue de M3P P2a (verdict BLOCK, trois hauts corrigés).
 
 T218 à T223 insérées le 2026-12-02 sur la revue sécurité de M3P P2a (verdict BLOCK, quatre constats hauts corrigés).
 

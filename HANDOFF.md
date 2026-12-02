@@ -20,9 +20,9 @@
 - **Décision humaine (2026-12-02) : P7 (MCP) retirée de M3P.** Ne pas la commencer.
 - **Décision humaine (2026-12-02) : méthode allégée** jusqu'à la clôture de M3P (voir `AGENTS.md`, section « Revues indépendantes ») : ni `architect` ni `acceptance-verifier` par tâche, cycles plus gros, revue sécurité par tâche maintenue.
 - **Cycles 1 à 6 de P2a faits** (Claude Code) : plan et transition, faits typés, invariants, abaissement réseau, encodage SMT, concordance avec `reach` (212 modèles), moteur et statuts, scénarios 01, 02, 14, `docs/architecture/FORMAL_MODEL.md` et `MODEL_LIMITATIONS.md`. Critères de P2 relevant de P2a exécutés et consignés dans STATUS (tous verts). **Revue sécurité de P2a en cours** : son verdict et ses obligations seront dans STATUS.
-- **Revue sécurité de P2a : première passe BLOCK (4 hauts), corrigés dans `e8be1be` ; seconde passe en cours** (verdict dans STATUS).
+- **Revue sécurité de P2a** : première passe BLOCK (4 hauts, corrigés dans `e8be1be`) ; seconde passe BLOCK (3 hauts de même famille, corrigés avec un changement d'approche : liste d'admission des références de configuration). **Troisième passe à faire par Claude Code** (sous Codex : la noter « à faire », ne jamais la déclarer PASS).
 - **H4 réfutée ; amendement 11 de l'ADR 0017 accepté par l'humain** : IAM par automates en Go, obligation propositionnelle (voir l'ADR, section « Amendements demandés », point 11).
-- **Prochaine action** : si la seconde passe est PASS, clore P2a (phase `free`, mise à jour des trois fichiers) ; puis P2b selon l'amendement 11.
+- **Prochaine action (Codex)** : **P2b** selon l'amendement 11 de l'ADR 0017 (IAM par automates en Go, obligation propositionnelle). P2a reste « troisième passe de revue à faire » ; ne pas modifier les correctifs de P2a sans test. Tests d'intégration Z3 avec `-p 1`.
 
 ## Contexte et découpage de la tâche
 

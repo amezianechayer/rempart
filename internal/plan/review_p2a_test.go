@@ -116,3 +116,45 @@ func TestMovedAndPartialPlans(t *testing.T) {
 		t.Errorf("complete absent: %v, want nil", p.Complete)
 	}
 }
+
+// TestConfigurationAllowList (second pass of the review of P2a): an unknown
+// value is read from the configuration only when every reference of the
+// attribute is R or R.<identifier> of one resource R; a variable (root or
+// module), another attribute of R or any other reference leaves it unknown.
+func TestConfigurationAllowList(t *testing.T) {
+	cases := []struct {
+		refs  []string
+		known bool
+	}{
+		{[]string{"aws_subnet.private.id", "aws_subnet.private"}, true},
+		{[]string{"aws_subnet.private[0].id", "aws_subnet.private[0]", "aws_subnet.private"}, true},
+		{[]string{"var.public", "aws_subnet.private.id", "aws_subnet.private"}, false},
+		{[]string{"aws_subnet.private.available_ip_address_count", "aws_subnet.private", "aws_subnet.private.id"}, false},
+		{[]string{"count.index", "aws_subnet.private.id", "aws_subnet.private"}, false},
+		{[]string{"aws_subnet.private.arn", "aws_subnet.private"}, false},
+	}
+	for _, c := range cases {
+		_, cand, err := Transition(decodeT(t, subnetPlan(c.refs...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		vm, _ := factsOf(cand, "aws_instance.web")
+		if got := vm.Network.Subnet.Status == StatusKnown; got != c.known {
+			t.Errorf("%q: subnet %+v, want known %v", c.refs, vm.Network.Subnet, c.known)
+		}
+	}
+	// A refreshed public address of an instance is read.
+	m := networkPlan()
+	rcs, _ := m["resource_changes"].([]any)
+	vm, _ := rcs[4].(map[string]any)
+	vc, _ := vm["change"].(map[string]any)
+	after, _ := vc["after"].(map[string]any)
+	after["public_ip"] = "203.0.113.5"
+	_, cand, err := Transition(decodeT(t, m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := factsOf(cand, "aws_instance.web"); f.Network.PublicAddress.Status != StatusKnown || !f.Network.PublicAddress.Value {
+		t.Errorf("public address %+v, want known true", f.Network.PublicAddress)
+	}
+}
