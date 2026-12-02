@@ -2,6 +2,13 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2b, automates d’actions (Codex)
+
+- `go test ./internal/verify/iam -count=1` avant implémentation : rc=1, `undefined: Patterns`, `undefined: ActionWitness`. Après implémentation : trois tests verts, dont 100 comparaisons à une énumération exhaustive sur un alphabet réduit, les deux monotonies et le refus explicite au dépassement de borne.
+- `golangci-lint run ./internal/verify/iam ./internal/verify/adapters/z3` : `0 issues.`
+- `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration -p 1 ./internal/verify/adapters/z3 -run '^TestIAMAutomataAgainstZ3$' -count=1 -v` : rc=1, `TestIAMAutomataAgainstZ3: isolation unavailable (helper start refused: namespaces unavailable) and REMPART_REQUIRE_SANDBOX=1`. À valider sur un exécuteur avec isolation.
+- `make -f Makefile verify-quick` : rc=2, lint sans constat, seul échec `TestCheckCommand/full_without_toolchain_fails_closed` : `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+
 ## 2026-12-02 : M3P P2b, lecteur de politiques IAM (Codex)
 
 - Base de reprise `fd41108`. Le premier cycle porte sur le lecteur et sur la projection du pack IaC.

@@ -9,6 +9,8 @@ Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.m
 
 - 2026-12-02, P2b cycle 1 sous Codex : lecteur IAM strict partagé et projection des jokers. Test rouge puis vert, quatre paquets Go verts, OPA 226/226, lint sans constat. Unique échec de `verify-quick` lié aux espaces de noms, à valider sur un exécuteur avec isolation (sortie dans PROGRESS). Pour le scénario 14, conserver le plan et tester séparément les deux verdicts réseau et l’invariant IAM sans cible.
 
+- 2026-12-02, P2b cycle 2 : produit borné des automates d’actions, compléments, recherche en largeur du plus court témoin. Énumération exhaustive indépendante, bornes et monotonies vertes. Le second refus des espaces de noms confirme la limite locale : différentiel Z3 à valider sur un exécuteur avec isolation ; comparaison exhaustive en Go exécutée ici. Sorties dans PROGRESS.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -2950,3 +2952,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 21:24 [harnais] PHASE FREE (discipline TDD suspendue) : Strict IAM reader and IaC regression suites green; record cycle one evidence
 
 - 2026-12-02 21:24 [harnais] phase : impl -> free
+
+- 2026-12-02 21:27 [harnais] phase : free -> tests
+
+- 2026-12-02 21:28 [harnais] phase : tests -> impl
+
+- 2026-12-02 21:35 [harnais] PHASE FREE (discipline TDD suspendue) : Bounded IAM action differential and monotonicity tests pass; real Z3 comparison awaits Linux namespaces
+
+- 2026-12-02 21:35 [harnais] phase : impl -> free

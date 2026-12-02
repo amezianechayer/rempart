@@ -24,7 +24,7 @@
 - **H4 réfutée ; amendement 11 de l'ADR 0017 accepté par l'humain** : IAM par automates en Go, obligation propositionnelle (voir l'ADR, section « Amendements demandés », point 11).
 - **Prochaine action (Codex)** : **P2b** selon l'amendement 11 de l'ADR 0017 (IAM par automates en Go, obligation propositionnelle). P2a reste « troisième passe de revue à faire » ; ne pas modifier les correctifs de P2a sans test. Tests d'intégration Z3 avec `-p 1`.
 
-- **P2b en cours sous Codex** : lecteur strict `plan.ParsePolicyDocument` et projection IaC livrés. Prochain cycle : automates IAM bornés, différentiel et propriétés. Au branchement du moteur, le scénario 14 doit vérifier `VERIFIED` sans cible pour le seul invariant IAM, avec les deux statuts réseau et le rapport global `UNSUPPORTED`. La troisième revue de P2a reste à Claude Code. Les tests exigeant les espaces de noms sont à valider sur un exécuteur avec isolation.
+- **P2b en cours sous Codex** : lecteur strict `plan.ParsePolicyDocument` et projection IaC livrés. Automates d’actions bornés et différentiel exhaustif livrés. Prochain cycle : construire les faits IAM sur les deux instantanés, puis les brancher au moteur. Au branchement du moteur, le scénario 14 doit vérifier `VERIFIED` sans cible pour le seul invariant IAM, avec les deux statuts réseau et le rapport global `UNSUPPORTED`. La troisième revue de P2a reste à Claude Code. Les tests exigeant les espaces de noms sont à valider sur un exécuteur avec isolation.
 
 ## Contexte et découpage de la tâche
 
