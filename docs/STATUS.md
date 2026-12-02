@@ -7,6 +7,8 @@ M3 (démarré le 2026-11-25 ; découpage `docs/plans/M3-overview.md` **validé**
 
 Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.md` **validé** par l'humain le 2026-11-18, « vasy commence » : 7 tâches, recommandations Q1 à Q8 retenues, dont Q1 proposeur de L2 déterministe, Q2 OPA embarqué, Q6 aucune table en M2, Q7 schéma v2 du brouillon hors M2, Q8 redatation de la section 8.2). Mode allégé maintenu. M1 accepté le 2026-11-18 (tête vérifiée `810c15e`, tag `m1-done` à poser par l'humain). M0 accepté le 2026-09-30, tag `m0-done` sur `6d93551`.
 
+- 2026-12-02, P2b cycle 1 sous Codex : lecteur IAM strict partagé et projection des jokers. Test rouge puis vert, quatre paquets Go verts, OPA 226/226, lint sans constat. Unique échec de `verify-quick` lié aux espaces de noms, à valider sur un exécuteur avec isolation (sortie dans PROGRESS). Pour le scénario 14, conserver le plan et tester séparément les deux verdicts réseau et l’invariant IAM sans cible.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -2940,3 +2942,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 21:15 [harnais] PHASE FREE (discipline TDD suspendue) : P2a second review pass fixed; handoff to Codex for P2b, third review pass pending
 
 - 2026-12-02 21:15 [harnais] phase : impl -> free
+
+- 2026-12-02 21:20 [harnais] phase : free -> tests
+
+- 2026-12-02 21:21 [harnais] phase : tests -> impl
+
+- 2026-12-02 21:24 [harnais] PHASE FREE (discipline TDD suspendue) : Strict IAM reader and IaC regression suites green; record cycle one evidence
+
+- 2026-12-02 21:24 [harnais] phase : impl -> free

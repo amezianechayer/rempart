@@ -1,10 +1,8 @@
 package policy
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -557,45 +555,13 @@ func awsDBInstance(r plan.Resource, o *IaCResource) {
 // any action, an Allow on any resource. A document unknown or unreadable is
 // both (least safe).
 func policyWildcards(doc string, known bool) (anyAction, anyResource bool) {
-	if !known || duplicateKeys(doc) {
+	if !known {
 		return true, true
 	}
-	// Exact keys (review of M3-T03b): Go decodes struct fields without case,
-	// the last key winning; a map keeps every key as written.
-	var d map[string]json.RawMessage
-	if json.Unmarshal([]byte(doc), &d) != nil {
-		return true, true
-	}
-	for k := range d {
-		if k != "Version" && k != "Id" && k != "Statement" {
-			return true, true
-		}
-	}
-	var stmts []map[string]any
-	if json.Unmarshal(d["Statement"], &stmts) != nil {
-		var one map[string]any
-		if json.Unmarshal(d["Statement"], &one) != nil {
-			return true, true
-		}
-		stmts = []map[string]any{one}
-	}
-	for _, s := range stmts {
-		for k := range s {
-			if !slices.Contains(statementKeys, k) {
-				return true, true
-			}
-		}
-		if s["Effect"] != "Allow" {
-			continue
-		}
-		if _, ok := s["NotAction"]; ok || slices.ContainsFunc(plan.StringsIn(s["Action"]), func(a string) bool { return a == "*" || a == "*:*" }) {
-			anyAction = true
-		}
-		if _, ok := s["NotResource"]; ok || slices.Contains(plan.StringsIn(s["Resource"]), "*") {
-			anyResource = true
-		}
-	}
-	return anyAction, anyResource
+	// The pack consumes only this projection, including on a malformed
+	// statement. The formal model requires a successful parse.
+	p, _ := plan.ParsePolicyDocument(doc)
+	return p.Wildcards()
 }
 
 func awsIAMPolicy(r plan.Resource, o *IaCResource) {
@@ -626,61 +592,6 @@ func awsIAMRole(r plan.Resource, o *IaCResource) {
 	}
 	o.AllowAnyAction, o.AllowAnyResource = b(anyA), b(anyR)
 }
-
-// duplicateKeys reports whether a JSON document repeats a key in one of its
-// objects, at any level: the pack and the cloud service could read different
-// occurrences (second pass of the review of M3-T03b). A document that does
-// not decode counts as repeating.
-func duplicateKeys(doc string) bool {
-	type frame struct {
-		obj       bool
-		keys      map[string]bool
-		expectKey bool
-	}
-	dec := json.NewDecoder(strings.NewReader(doc))
-	var stack []*frame
-	valueDone := func() {
-		if len(stack) > 0 && stack[len(stack)-1].obj {
-			stack[len(stack)-1].expectKey = true
-		}
-	}
-	for {
-		tok, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			return len(stack) != 0
-		}
-		if err != nil {
-			return true
-		}
-		if n := len(stack); n > 0 && stack[n-1].obj && stack[n-1].expectKey {
-			if d, ok := tok.(json.Delim); ok && d == '}' {
-				stack = stack[:n-1]
-				valueDone()
-				continue
-			}
-			k, ok := tok.(string)
-			if !ok || stack[n-1].keys[k] {
-				return true
-			}
-			stack[n-1].keys[k], stack[n-1].expectKey = true, false
-			continue
-		}
-		switch tok {
-		case json.Delim('{'):
-			stack = append(stack, &frame{obj: true, keys: map[string]bool{}, expectKey: true})
-			continue
-		case json.Delim('['):
-			stack = append(stack, &frame{})
-			continue
-		case json.Delim(']'):
-			stack = stack[:len(stack)-1]
-		}
-		valueDone()
-	}
-}
-
-// statementKeys are the keys of a statement of an IAM policy document.
-var statementKeys = []string{"Sid", "Effect", "Principal", "NotPrincipal", "Action", "NotAction", "Resource", "NotResource", "Condition"}
 
 // safeManagedPolicies is the closed list of the AWS managed policies the
 // modules of M3 attach (EKS cluster and nodes, registry read, SSM): any

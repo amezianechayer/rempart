@@ -2,6 +2,14 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2b, lecteur de politiques IAM (Codex)
+
+- Base de reprise `fd41108`. Le premier cycle porte sur le lecteur et sur la projection du pack IaC.
+- `go test ./internal/plan ./internal/policy -run 'TestPolicy(DocumentStrict|WildcardProjection)' -count=1` avant implémentation : rc=1, `undefined: ParsePolicyDocument`. Le test de caractérisation du pack passait déjà.
+- `go test ./internal/plan/... ./internal/policy/... -count=1` après implémentation : rc=0 sur les quatre paquets. `make -f Makefile opa-test` : `PASS: 226/226`.
+- Précontrôle : `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration -p 1 ./internal/verify/... -run '^TestScenario(01SafeNetworkChange|14UnsupportedExplicit)$' -count=1 -v` : rc=1. `TestScenario14UnsupportedExplicit` passe. `TestScenario01SafeNetworkChange` échoue avec `isolation unavailable (helper start refused: namespaces unavailable) and REMPART_REQUIRE_SANDBOX=1`. À valider sur un exécuteur avec isolation.
+- `make -f Makefile verify-quick` avec accès aux sockets de boucle locale : rc=2, construction réussie, lint `0 issues.`. Seul échec : `TestCheckCommand/full_without_toolchain_fails_closed`, sortie `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation. Le premier lancement refusait aussi les sockets des tests HTTP et Temporal. Ces tests passent au second lancement.
+
 ## 2026-12-02 : M3P P2a, deux passes de revue sécurité corrigées (Claude Code)
 
 - **Revue** : première passe BLOCK (4 hauts), seconde passe BLOCK (3 hauts de même famille), tous corrigés et reproduits par des tests d'intégration sur le vrai Z3 ; troisième passe à faire.
