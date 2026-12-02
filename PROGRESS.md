@@ -2,6 +2,24 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : correctif du constat haut de la revue de (jd), (jf) et (jj) (Claude Code)
+
+- **Correctif** :
+  - forme imposée au bloc `launch_template` des groupes de nœuds EKS (garde statique) ;
+  - héritage du chiffrement seulement si `id` et `version` égalent ceux du modèle du plan ;
+  - volume racine chiffré exigé ;
+  - modèle sans interface lu public.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `make -f Makefile verify-quick` | rc=0 |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/validate/ ./cmd/rempart/` | `ok` (167 s et 9 s) |
+  | `make -f Makefile opa-test` | PASS 222/222 |
+  | `go test ./internal/policy/... ./internal/validate/` | `ok` |
+
+- **Seconde passe de revue de sécurité** : lancée après le commit.
+
 ## 2026-12-02 : M3P P0 `pci-intake` (Claude Code)
 
 - **Commits** :

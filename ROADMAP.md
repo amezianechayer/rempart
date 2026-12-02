@@ -25,7 +25,7 @@
 | Élément | État | Prochaine action |
 |---|---|---|
 | H-0017 | En attente de l'humain | Accepter l'ADR 0017, répondre à Q1 à Q12, appliquer la proposition 0015 |
-| Constat haut de revue (`inheritNodeGroupEncryption`) | Ouvert, correctif parqué avec ses tests rouges (`docs/plans/wip/`) | À solder avant M3P P2 (ADR 0017, Q8) |
+| Constat haut de revue (`inheritNodeGroupEncryption`) | Correctif fait le 2026-12-02, seconde passe de revue en cours | Revue PASS, puis tâche close |
 | H3-design bis | Baseline `design` à refaire par l'humain | Sans elle, `make verify` échoue |
 | Propositions 0011, 0012, 0014 (CI) et 0013 (garde IaC) | À appliquer par l'humain | H-CI-2, H-CI-3 |
 

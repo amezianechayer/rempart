@@ -85,8 +85,8 @@ func TestIaCLaunchTemplatesAndNodeGroups(t *testing.T) {
 	ebs := func(enc any) map[string]any {
 		return map[string]any{"device_name": "/dev/xvda", "ebs": []any{map[string]any{"encrypted": enc, "volume_size": 20}}}
 	}
-	if r := lt(map[string]any{"block_device_mappings": []any{ebs("true")}}); !isTrue(r.Encrypted) || isTrue(r.PublicIP) {
-		t.Errorf("template with an encrypted mapping and no interface: %+v, want encrypted, not public", r)
+	if r := lt(map[string]any{"block_device_mappings": []any{ebs("true")}, "network_interfaces": []any{map[string]any{"associate_public_ip_address": "false"}}}); !isTrue(r.Encrypted) || isTrue(r.PublicIP) {
+		t.Errorf("template with an encrypted root mapping and a private interface: %+v, want encrypted, not public", r)
 	}
 	if r := lt(map[string]any{"block_device_mappings": []any{ebs("true"), ebs("false")}}); r.Encrypted == nil || *r.Encrypted {
 		t.Errorf("template with one plain mapping: %+v, want not encrypted", r)
@@ -121,8 +121,9 @@ func TestIaCLaunchTemplatesAndNodeGroups(t *testing.T) {
 	if r := one(t, ng(map[string]any{})); len(r.Ingress) != 0 || r.Encrypted == nil || *r.Encrypted {
 		t.Errorf("node group without remote access nor template: %+v, want no ingress, not encrypted", r)
 	}
-	tmpl := res("aws_launch_template.t", "aws_launch_template", map[string]any{"block_device_mappings": []any{ebs("true")}})
-	group := ng(map[string]any{"launch_template": []any{map[string]any{"version": "1"}}})
+	tmpl := unknown(res("aws_launch_template.t", "aws_launch_template", map[string]any{"block_device_mappings": []any{ebs("true")}}), "id", "latest_version")
+	group := ng(map[string]any{"launch_template": []any{map[string]any{}}})
+	group.AfterUnknown = map[string]any{"launch_template": []any{map[string]any{"id": true, "version": true}}}
 	group.References = map[string][]string{"launch_template": {"aws_launch_template.t"}}
 	in, err := policy.NewIaCInput(plan.Plan{FormatVersion: "1.2", Resources: []plan.Resource{tmpl, group}}, policy.IaCContext{})
 	if err != nil {

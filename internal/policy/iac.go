@@ -232,7 +232,7 @@ func NewIaCInput(p plan.Plan, c IaCContext) (IaCInput, error) {
 		}
 	}
 	inheritAttachedPolicies(in.Resources, unknownARN)
-	inheritNodeGroupEncryption(in.Resources)
+	inheritNodeGroupEncryption(in.Resources, p.Resources)
 	markInternet(in.Resources)
 	return in, nil
 }
@@ -523,11 +523,21 @@ func stringBool(v any) tri {
 // one mapping and every mapping is an EBS volume known encrypted (without a
 // mapping, the volumes of the image, unknown); public when an interface asks
 // for a public address or does not say so.
+// rootDevices are the root device names of the AMIs the modules use: a
+// launch template is encrypted only when one of them is mapped to an
+// encrypted EBS volume (review of (jd) (jf) (jj), T195).
+var rootDevices = []string{"/dev/xvda", "/dev/sda1"}
+
 func awsLaunchTemplate(r plan.Resource, o *IaCResource) {
 	maps := listAt(r, "block_device_mappings")
-	encrypted := len(maps) > 0 && !unknownPath(r.AfterUnknown, "block_device_mappings", "ebs", "encrypted")
+	encrypted := !unknownPath(r.AfterUnknown, "block_device_mappings", "ebs", "encrypted")
+	root := false
 	for _, x := range maps {
 		m, _ := x.(map[string]any)
+		dev, _ := m["device_name"].(string)
+		if slices.Contains(rootDevices, dev) && !unknownPath(r.AfterUnknown, "block_device_mappings", "device_name") {
+			root = true
+		}
 		ebs, _ := m["ebs"].([]any)
 		if len(ebs) == 0 {
 			encrypted = false
@@ -540,9 +550,12 @@ func awsLaunchTemplate(r plan.Resource, o *IaCResource) {
 			}
 		}
 	}
-	o.Encrypted = b(encrypted)
-	public := unknownPath(r.AfterUnknown, "network_interfaces", "associate_public_ip_address")
-	for _, x := range listAt(r, "network_interfaces") {
+	o.Encrypted = b(encrypted && root)
+	// Without an interface the public address is the choice of the subnet,
+	// which the pack does not read: public (review of (jd) (jf) (jj), T195).
+	nics := listAt(r, "network_interfaces")
+	public := len(nics) == 0 || unknownPath(r.AfterUnknown, "network_interfaces", "associate_public_ip_address")
+	for _, x := range nics {
 		m, _ := x.(map[string]any)
 		if stringBool(m["associate_public_ip_address"]) != no {
 			public = true
@@ -571,22 +584,57 @@ func azureNodePool(r plan.Resource, o *IaCResource) {
 	o.Encrypted = b(boolAt(r, "host_encryption_enabled") == yes)
 }
 
-// inheritNodeGroupEncryption gives a node group whose launch_template
-// references exactly one launch template of the plan its encryption.
-func inheritNodeGroupEncryption(rs []IaCResource) {
+// inheritNodeGroupEncryption gives a node group the encryption of the
+// launch template of the plan it runs, at its latest version (review of
+// (jd) (jf) (jj), T193 and T194): the single reference of launch_template
+// designates that template, and the id and version of the group are those of
+// the template, both unknown (created by the plan) or both known and equal.
+// The static gate fixes the form (id and latest_version of one template);
+// this check holds on the values, whatever the form.
+func inheritNodeGroupEncryption(rs []IaCResource, ps []plan.Resource) {
 	byAddr := map[string]IaCResource{}
 	for _, r := range rs {
 		byAddr[r.Address] = r
+	}
+	byPlan := map[string]plan.Resource{}
+	for _, r := range ps {
+		if r.Deposed == "" {
+			byPlan[r.Address] = r
+		}
 	}
 	for i, r := range rs {
 		refs := r.Refs["launch_template"]
 		if r.Type != "aws_eks_node_group" || len(refs) != 1 {
 			continue
 		}
-		if t, ok := byAddr[refs[0]]; ok && t.Type == "aws_launch_template" && t.Encrypted != nil {
+		t, ok := byAddr[refs[0]]
+		if !ok || t.Type != "aws_launch_template" || t.Encrypted == nil {
+			continue
+		}
+		g, tp := byPlan[r.Address], byPlan[refs[0]]
+		lt := firstObject(g, "launch_template")
+		if lt == nil {
+			continue
+		}
+		if sameValue(lt["id"], unknownPath(g.AfterUnknown, "launch_template", "id"), tp.After["id"], unknownAt(tp, "id")) &&
+			sameValue(lt["version"], unknownPath(g.AfterUnknown, "launch_template", "version"), tp.After["latest_version"], unknownAt(tp, "latest_version")) {
 			rs[i].Encrypted = b(*t.Encrypted)
 		}
 	}
+}
+
+// sameValue reports whether two plan values are the same: both unknown, or
+// both known, non-empty and equal in their text form (a version is a string
+// in a node group and a number in a launch template).
+func sameValue(a any, aUnknown bool, c any, cUnknown bool) bool {
+	if aUnknown || cUnknown {
+		return aUnknown && cUnknown
+	}
+	if a == nil || c == nil {
+		return false
+	}
+	x, y := fmt.Sprint(a), fmt.Sprint(c)
+	return x != "" && x == y
 }
 
 func awsInstance(r plan.Resource, o *IaCResource) {

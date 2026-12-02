@@ -59,3 +59,39 @@ func TestStaticGateHelmProviderV3(t *testing.T) {
 		}
 	})
 }
+
+// TestStaticGateNodeGroupLaunchTemplate proves the static side of the fix of
+// the high finding of the review of (jd) (jf) (jj): the launch_template block
+// of an aws_eks_node_group is a bare id and latest_version of one launch
+// template of the configuration, so the template the pack reads is the
+// template the nodes run.
+func TestStaticGateNodeGroupLaunchTemplate(t *testing.T) {
+	group := func(body string) map[string]string {
+		return map[string]string{"infra/x.tf": "resource \"aws_eks_node_group\" \"n\" {\n  launch_template {\n" + body + "  }\n}\n"}
+	}
+	refused := map[string]map[string]string{
+		"literal_id":       group("    id      = \"lt-0legacyplain\"\n    version = aws_launch_template.enc.latest_version\n"),
+		"conditional_id":   group("    id      = var.legacy ? var.legacy_id : aws_launch_template.enc.id\n    version = aws_launch_template.enc.latest_version\n"),
+		"default_version":  group("    id      = aws_launch_template.enc.id\n    version = aws_launch_template.enc.default_version\n"),
+		"literal_version":  group("    id      = aws_launch_template.enc.id\n    version = \"1\"\n"),
+		"other_template":   group("    id      = aws_launch_template.enc.id\n    version = aws_launch_template.other.latest_version\n"),
+		"by_name":          group("    name    = \"legacy\"\n    version = aws_launch_template.enc.latest_version\n"),
+		"missing_version":  group("    id = aws_launch_template.enc.id\n"),
+		"wrong_type":       group("    id      = aws_instance.i.id\n    version = aws_instance.i.latest_version\n"),
+		"dynamic_template": {"infra/x.tf": "resource \"aws_eks_node_group\" \"n\" {\n  dynamic \"launch_template\" {\n    for_each = var.lt\n    content {\n      id = aws_launch_template.enc.id\n    }\n  }\n}\n"},
+	}
+	for name, extra := range refused {
+		t.Run(name, func(t *testing.T) {
+			_, findings := Judge(bundleFS(with(goodBundle(), extra)), ModeBundle)
+			if len(find(findings, CodeStaticAttribute))+len(find(findings, CodeStaticBlock)) == 0 {
+				t.Errorf("findings %+v, want the launch_template form refused", findings)
+			}
+		})
+	}
+	t.Run("admitted", func(t *testing.T) {
+		extra := group("    id      = aws_launch_template.enc.id\n    version = aws_launch_template.enc.latest_version\n")
+		if _, findings := Judge(bundleFS(with(goodBundle(), extra)), ModeBundle); len(findings) != 0 {
+			t.Errorf("findings %+v, want the bare form admitted", findings)
+		}
+	})
+}

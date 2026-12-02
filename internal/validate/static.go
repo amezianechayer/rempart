@@ -636,8 +636,52 @@ func objectKeysIn(expr hclsyntax.Expression, keys []string) bool {
 // as a list the provider computes (obligation (jd)).
 var dynamicRuleLists = map[string][]string{
 	"aws_iam_role":                   {"inline_policy"},
+	"aws_eks_node_group":             {"launch_template"},
 	"aws_security_group":             {"ingress", "egress"},
 	"azurerm_network_security_group": {"security_rule"},
+}
+
+// checkNodeGroupTemplate fixes the form of the launch_template block of a
+// node group (review of (jd) (jf) (jj), T193 and T194): exactly
+// id = aws_launch_template.<n>.id and version =
+// aws_launch_template.<n>.latest_version, the same <n>, so the template the
+// iac pack reads is the template the nodes run.
+func (g *gate) checkNodeGroupTemplate(e entry, b *hclsyntax.Block, address string) {
+	for _, nb := range b.Body.Blocks {
+		if nb.Type != "launch_template" {
+			continue
+		}
+		bad := func(line int) {
+			g.add(CodeStaticAttribute, e.path, line, address, "launch_template outside id and latest_version of one launch template")
+		}
+		attrs := nb.Body.Attributes
+		id, okID := attrs["id"]
+		ver, okVer := attrs["version"]
+		if len(attrs) != 2 || !okID || !okVer || len(nb.Body.Blocks) != 0 {
+			bad(nb.TypeRange.Start.Line)
+			continue
+		}
+		nameID, okI := templateTraversal(id.Expr, "id")
+		nameVer, okV := templateTraversal(ver.Expr, "latest_version")
+		if !okI || !okV || nameID != nameVer {
+			bad(nb.TypeRange.Start.Line)
+		}
+	}
+}
+
+// templateTraversal reads aws_launch_template.<n>.<attr> written bare and
+// returns <n>.
+func templateTraversal(expr hclsyntax.Expression, attr string) (string, bool) {
+	t, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(t.Traversal) != 3 || t.Traversal.RootName() != "aws_launch_template" {
+		return "", false
+	}
+	name, okName := t.Traversal[1].(hcl.TraverseAttr)
+	last, okLast := t.Traversal[2].(hcl.TraverseAttr)
+	if !okName || !okLast || last.Name != attr {
+		return "", false
+	}
+	return name.Name, true
 }
 
 // checkFunctions refuses every call of a function outside the closed list,
@@ -674,6 +718,9 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 		}
 		if len(b.Labels) > 0 {
 			g.checkRuleGroup(e, b, address)
+			if b.Labels[0] == "aws_eks_node_group" {
+				g.checkNodeGroupTemplate(e, b, address)
+			}
 		}
 		for _, nb := range b.Body.Blocks {
 			name := nb.Type
