@@ -10,7 +10,8 @@
 - Publication : le push du plan local `6e51f01` sur main-6cpq6q a reçu HTTP 403 pour le compte amezianechayer. Vérifier l'accès en écriture de cet environnement et publier les deux commits locaux avant le cycle 1.
 - Plan et correctif publiés (`6e51f01`, `57a8e16`), relus par Claude Code : conformes.
 - **Cycle 1a fait** (Claude Code) : `before`, `prior_state`, `DecodeState`, contrôle de cohérence, accesseurs exportés dans `internal/plan`, extracteur `aws_db_instance`. Détail et preuves dans `docs/STATUS.md`.
-- **Prochaine action : cycle 1b**, phase tests : `plan.Transition(p) (prior, candidate Snapshot, err)`, `plan.Facts`, faits réseau typés à cinq statuts avec provenance (VPC, sous-réseaux, tables et associations, routes, passerelles, groupes et règles d'entrée, EC2 avec IP publique ou EIP, RDS), table de classement fermée des types. Tests : `TestPlanDecodeTransition`, `TestFactsFiveStatuses`, `TestFactTypeTableClosed`. Puis cycles 2 à 6 du plan.
+- **Cycle 1b fait** (Claude Code) : `plan.Transition`, faits réseau typés à cinq statuts avec provenance, table de classement `TypeClassOf`, `policy.IaCTypes()`. Détail, hypothèse sur les références de configuration et écart au plan (pas de `Facts` par ressource) dans `docs/STATUS.md`.
+- **Prochaine action : cycle 2** du plan (`schemas/invariants/v1.json`, `verify.LoadInvariants`, empreinte d'ensemble, cibles collantes ; tests `TestLoadInvariantsStrict`, `TestInvariantSetHashStable`, `TestTargetsSticky`, `FuzzLoadInvariants`). La sélection par étiquette lit `ResourceFacts.Tags` (clé et valeur en grammaire fermée).
 
 ## Contexte et découpage de la tâche
 

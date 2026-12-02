@@ -165,6 +165,16 @@ var extractors = map[string]extractor{
 	"helm_release": {kind: "release", cloud: "kubernetes"},
 }
 
+// IaCTypes is the closed list of the types of the extractors, sorted.
+func IaCTypes() []string {
+	out := make([]string, 0, len(extractors))
+	for t := range extractors {
+		out = append(out, t)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // IaCKinds is the closed list of the kinds of the extractors, sorted.
 func IaCKinds() []string {
 	set := map[string]bool{}

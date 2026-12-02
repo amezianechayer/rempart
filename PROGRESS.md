@@ -2,6 +2,17 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 1b (Claude Code)
+
+- **Livré** : `plan.Transition`, faits réseau typés, table de classement, `policy.IaCTypes()`.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/plan/ ./internal/policy/ -count=1` | ok |
+  | `golangci-lint run ./internal/plan/ ./internal/policy/` | 0 issues |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 1a (Claude Code)
 
 - **Livré** : `before` et `prior_state` décodés, `DecodeState`, contrôle de cohérence, accesseurs exportés dans `internal/plan`, extracteur `aws_db_instance`.
