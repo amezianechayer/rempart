@@ -16,7 +16,10 @@
 
 ### 1.1 Intégration
 
-À compléter avec le résultat de l'exécution du 2026-12-02. Attendu, d'après les exécutions précédentes : `internal/validate/...` et `cmd/rempart` verts avec les outils IaC ; les paquets qui exigent Temporal, Postgres ou OpenBao en échec faute de pile.
+Exécution du 2026-12-02 : `go test -count=1 -tags=integration $(go list ./... | grep -v '/internal/archtest$')`, rc=1 en 201 s.
+
+- **46 paquets `ok`**, dont `internal/validate` (178 s, outils IaC réels sous isolation), `internal/validate/toolexec`, `cmd/rempart` et `internal/secrets/adapters/openbao`.
+- **3 paquets en échec, tous pour la même cause** : Temporal de `make dev` injoignable sur 127.0.0.1:7233 (connexion refusée). Ce sont `cmd/rempart-worker`, `internal/loops/codec` et `internal/loops/demo`. Docker est absent de la session, ce n'est pas une régression du code.
 
 ## 2. Matrice des fonctionnalités
 
