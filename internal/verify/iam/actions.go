@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/amezianechayer/rempart/internal/plan"
 )
 
 // Patterns is the union of Globs. Except complements that union (NotAction).
@@ -48,32 +50,13 @@ func shortestAction(invariant []string, allow Patterns, denies []Patterns, alpha
 			if len(p) >= maxPositions-len(m.tape) {
 				return "", ErrLimit
 			}
-			if !actionPattern(p) {
+			if !plan.ValidIAMActionPattern(p) {
 				return "", ErrPattern
 			}
 			m.add(strings.ToLower(p), i)
 		}
 	}
 	return m.search(alphabet, limit)
-}
-
-func actionPattern(p string) bool {
-	if p == "*" {
-		return true
-	}
-	service, name, ok := strings.Cut(p, ":")
-	if !ok || service == "" || name == "" {
-		return false
-	}
-	for i := range len(p) {
-		c := p[i]
-		if i == len(service) || c == '?' || c == '*' || (i < len(service) && c == '-') ||
-			(c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 // Each offset is an NFA position: a literal or '?' advances, '*' loops

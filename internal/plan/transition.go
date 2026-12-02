@@ -69,7 +69,7 @@ func snapshot(side Side, rs []Resource) Snapshot {
 		ix.types[r.Address] = r.Type
 		cfg := instanceRe.ReplaceAllString(r.Address, "")
 		ix.byCfg[cfg] = append(ix.byCfg[cfg], r.Address)
-		for _, attr := range []string{"id", "name", "default_route_table_id"} {
+		for _, attr := range []string{"id", "name", "arn", "default_route_table_id"} {
 			if s, ok := r.After[attr].(string); ok && s != "" && !UnknownAt(r, attr) {
 				k := idKey(r.Type, attr, s)
 				ix.byID[k] = append(ix.byID[k], r.Address)
@@ -82,6 +82,7 @@ func snapshot(side Side, rs []Resource) Snapshot {
 		f := ResourceFacts{Address: r.Address, Type: r.Type, PreviousAddress: r.PreviousAddress, Class: class, Tags: ix.tags(r)}
 		if class == ClassModeled {
 			f.Network = ix.network(r)
+			f.IAM = ix.iam(r)
 		}
 		out.Resources = append(out.Resources, f)
 	}

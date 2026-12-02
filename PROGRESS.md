@@ -2,6 +2,12 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2b, faits IAM des instantanés (Codex)
+
+- `go test ./internal/plan -run '^TestIAM' -count=1` : rouge sur `r.ARN undefined`, le type `IAMFacts` était vide. Le deuxième test ciblé a reproduit la perte des politiques calculées inconnues et la confusion du nom de rôle `local` avec une cible de routage.
+- `go test ./internal/plan/... ./internal/verify/... -count=1` après correctif : rc=0 sur cinq paquets. Les documents formels conservent les attributs de provenance, l’ordre des énoncés, la présence de conditions et les valeurs en grammaire fermée. Les politiques calculées inconnues restent visibles.
+- `make -f Makefile verify-quick` : rc=2, lint sans constat, seul échec `TestCheckCommand/full_without_toolchain_fails_closed` : `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+
 ## 2026-12-02 : M3P P2b, automates d’actions (Codex)
 
 - `go test ./internal/verify/iam -count=1` avant implémentation : rc=1, `undefined: Patterns`, `undefined: ActionWitness`. Après implémentation : trois tests verts, dont 100 comparaisons à une énumération exhaustive sur un alphabet réduit, les deux monotonies et le refus explicite au dépassement de borne.

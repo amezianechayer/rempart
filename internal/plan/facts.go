@@ -136,9 +136,6 @@ type NetworkFacts struct {
 	Unread []string
 }
 
-// IAMFacts are the IAM facts of a resource (P2b).
-type IAMFacts struct{}
-
 // TypeClass is the class of a resource type for the formal model.
 type TypeClass string
 

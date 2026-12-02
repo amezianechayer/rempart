@@ -26,6 +26,8 @@
 
 - **P2b en cours sous Codex** : lecteur strict `plan.ParsePolicyDocument` et projection IaC livrés. Automates d’actions bornés et différentiel exhaustif livrés. Prochain cycle : construire les faits IAM sur les deux instantanés, puis les brancher au moteur. Au branchement du moteur, le scénario 14 doit vérifier `VERIFIED` sans cible pour le seul invariant IAM, avec les deux statuts réseau et le rapport global `UNSUPPORTED`. La troisième revue de P2a reste à Claude Code. Les tests exigeant les espaces de noms sont à valider sur un exécuteur avec isolation.
 
+- P2b cycle 3 livré : prochaine action, croiser les ressources des énoncés avec les actions et les ARN des rôles sélectionnés, puis brancher l’obligation propositionnelle.
+
 ## Contexte et découpage de la tâche
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.

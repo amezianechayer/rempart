@@ -11,6 +11,8 @@ Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.m
 
 - 2026-12-02, P2b cycle 2 : produit borné des automates d’actions, compléments, recherche en largeur du plus court témoin. Énumération exhaustive indépendante, bornes et monotonies vertes. Le second refus des espaces de noms confirme la limite locale : différentiel Z3 à valider sur un exécuteur avec isolation ; comparaison exhaustive en Go exécutée ici. Sorties dans PROGRESS.
 
+- 2026-12-02, P2b cycle 3 : faits IAM des rôles, utilisateurs, politiques, attachements et confiance. Les inconnues et les valeurs hors grammaire restent explicites. Tests des deux instantanés verts, contrôles et seule exception d’isolation dans PROGRESS.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -2960,3 +2962,17 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 21:35 [harnais] PHASE FREE (discipline TDD suspendue) : Bounded IAM action differential and monotonicity tests pass; real Z3 comparison awaits Linux namespaces
 
 - 2026-12-02 21:35 [harnais] phase : impl -> free
+
+- 2026-12-02 21:37 [harnais] phase : free -> tests
+
+- 2026-12-02 21:38 [harnais] phase : tests -> impl
+
+- 2026-12-02 21:39 [harnais] RETOUR EN PHASE TESTS depuis impl : Check unknown computed IAM policies and a principal named local; format test file
+
+- 2026-12-02 21:39 [harnais] phase : impl -> tests
+
+- 2026-12-02 21:40 [harnais] phase : tests -> impl
+
+- 2026-12-02 21:40 [harnais] PHASE FREE (discipline TDD suspendue) : Typed IAM facts including unknown policies and direct bindings are green
+
+- 2026-12-02 21:40 [harnais] phase : impl -> free
