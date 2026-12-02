@@ -44,8 +44,6 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
    - **Étape 2, faite** : `internal/verify/smt` (script déterministe, lecture stricte).
    - **Étape 3, faite** : adaptateur `internal/verify/adapters/z3` (faux outil, isolation exigée) ; `toolexec` admet le seul nom `obligation.smt2`.
    - **Étape 4, faite** : `TestZ3Real*` (vrai Z3) et règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`. Reste : revue sécurité, acceptation, clôture de P1.
-   - **Étapes 2 à 4, à faire** :
-     - 4 : Z3 réel (`TestZ3Real*`), règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.
    - Critères : section « Vérifications exécutables par tâche », P1, de l'ADR 0017. Revue de sécurité et acceptation à la fin de P1.
 3. Puis P2 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
 
