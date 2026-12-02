@@ -2,6 +2,18 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 1a (Claude Code)
+
+- **Livré** : `before` et `prior_state` décodés, `DecodeState`, contrôle de cohérence, accesseurs exportés dans `internal/plan`, extracteur `aws_db_instance`.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/plan/ ./internal/policy/... -count=1` | ok |
+  | `make -f Makefile opa-test` | PASS 222/222 |
+  | `make -f Makefile verify-quick` | rc=0 |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/validate/ ./cmd/rempart/ ./internal/plan/` | ok (167 s, 8 s, 0,2 s) |
+
 ## 2026-12-02 : préparation de TestLoadToolsSubset sous UID 1000
 
 - Plan en commit local `6e51f01`. `git push origin main-6cpq6q` : rc=128, HTTP 403. La vérification des droits de push de l’environnement ne confirme pas l’accès.

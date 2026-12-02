@@ -93,7 +93,8 @@
           ]
         },
         "internet": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Pattern check, not a definition of exposure: a public source of at least 2^24 IPv4 addresses (2^96 in IPv6), or public sources of one group whose union covers the whole Internet. The formal exposure (ADR 0017 D4) counts every public source, without threshold."
         }
       }
     },
@@ -210,6 +211,7 @@
             "lb_listener",
             "lb_target",
             "log_group",
+            "managed_db",
             "network",
             "nic",
             "node_pool",

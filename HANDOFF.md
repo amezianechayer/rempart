@@ -8,7 +8,9 @@
 - Plan P2a en six cycles : `docs/plans/M3P-P2a-formal-model.md`. Correctif autorisé de la préparation de TestLoadToolsSubset vérifié sous UID 1000, y compris par mutation.
 - Vérification de l’isolation et scénarios Z3 : à valider sur un exécuteur avec isolation (Claude Code ou poste de l'humain). Le contrôle court standard donne TOOL_ISOLATION_UNAVAILABLE dans TestCheckCommand/full_without_toolchain_fails_closed, qui attend TOOL_MISSING. Dérogation humaine limitée aux échecs d’isolation consignés dans PROGRESS.
 - Publication : le push du plan local `6e51f01` sur main-6cpq6q a reçu HTTP 403 pour le compte amezianechayer. Vérifier l'accès en écriture de cet environnement et publier les deux commits locaux avant le cycle 1.
-- Prochaine action après publication du plan et du correctif : cycle 1, phase tests, transition avant/après, faits réseau et extracteur RDS.
+- Plan et correctif publiés (`6e51f01`, `57a8e16`), relus par Claude Code : conformes.
+- **Cycle 1a fait** (Claude Code) : `before`, `prior_state`, `DecodeState`, contrôle de cohérence, accesseurs exportés dans `internal/plan`, extracteur `aws_db_instance`. Détail et preuves dans `docs/STATUS.md`.
+- **Prochaine action : cycle 1b**, phase tests : `plan.Transition(p) (prior, candidate Snapshot, err)`, `plan.Facts`, faits réseau typés à cinq statuts avec provenance (VPC, sous-réseaux, tables et associations, routes, passerelles, groupes et règles d'entrée, EC2 avec IP publique ou EIP, RDS), table de classement fermée des types. Tests : `TestPlanDecodeTransition`, `TestFactsFiveStatuses`, `TestFactTypeTableClosed`. Puis cycles 2 à 6 du plan.
 
 ## Contexte et découpage de la tâche
 

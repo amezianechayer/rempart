@@ -57,6 +57,9 @@ type Plan struct {
 	FormatVersion string
 	TofuVersion   string
 	Resources     []Resource
+	// PriorState are the resources of prior_state, sorted by address: After
+	// holds their values, Actions are nil. Nil when the plan has none.
+	PriorState []Resource
 }
 
 // Resource is one change of the plan. After and AfterUnknown are decoded
@@ -70,8 +73,11 @@ type Resource struct {
 	ProviderName  string
 	Deposed       string
 	Actions       []Action
-	After         map[string]any
-	AfterUnknown  map[string]any
+	// Before is the prior object of the change (nil for a creation), equal
+	// to the object of the same address in PriorState (ADR 0017 D3).
+	Before       map[string]any
+	After        map[string]any
+	AfterUnknown map[string]any
 	// References maps a top-level attribute to the addresses of the
 	// resources it references, from configuration (decision 1 of the plan
 	// of M3-T03b): sorted, without attribute or instance key.
@@ -178,6 +184,14 @@ func Decode(b []byte) (Plan, error) {
 		}
 		return strings.Compare(a.Deposed, b.Deposed)
 	})
+	if raw, ok := top["prior_state"]; ok && string(raw) != "null" {
+		if p.PriorState, err = decodeState(raw); err != nil {
+			return Plan{}, err
+		}
+	}
+	if err := checkPrior(p); err != nil {
+		return Plan{}, err
+	}
 	return p, nil
 }
 
@@ -191,43 +205,14 @@ func decodeResource(raw json.RawMessage) (Resource, error) {
 		return Resource{}, err
 	}
 	var r Resource
-	var mode string
-	for key, dst := range map[string]*string{"address": &r.Address, "mode": &mode, "type": &r.Type, "name": &r.Name, "provider_name": &r.ProviderName} {
-		if json.Unmarshal(m[key], dst) != nil || *dst == "" {
-			return Resource{}, invalid("resource field " + key)
-		}
-	}
-	r.Mode = Mode(mode)
-	switch {
-	case r.Mode != ModeManaged && r.Mode != ModeData:
-		return Resource{}, invalid("resource mode")
-	case !typeRe.MatchString(r.Type) || !nameRe.MatchString(r.Name):
-		return Resource{}, invalid("resource type or name")
-	case !providerRe.MatchString(r.ProviderName):
-		return Resource{}, invalid("resource provider")
-	}
 	if raw, ok := m["module_address"]; ok && (json.Unmarshal(raw, &r.ModuleAddress) != nil || len(r.ModuleAddress) > maxModuleAddress || !moduleRe.MatchString(r.ModuleAddress)) {
 		return Resource{}, invalid("module address")
 	}
+	if err := identity(m, &r); err != nil {
+		return Resource{}, err
+	}
 	if raw, ok := m["deposed"]; ok && (json.Unmarshal(raw, &r.Deposed) != nil || !deposedRe.MatchString(r.Deposed)) {
 		return Resource{}, invalid("deposed key")
-	}
-	want := r.Type + "." + r.Name
-	if r.Mode == ModeData {
-		want = "data." + want
-	}
-	if r.ModuleAddress != "" {
-		want = r.ModuleAddress + "." + want
-	}
-	if raw, ok := m["index"]; ok {
-		idx, err := indexSuffix(raw)
-		if err != nil {
-			return Resource{}, err
-		}
-		want += idx
-	}
-	if r.Address != want {
-		return Resource{}, invalid("address inconsistent with module, mode, type, name and index")
 	}
 	var change map[string]json.RawMessage
 	if json.Unmarshal(m["change"], &change) != nil || change == nil {
@@ -247,6 +232,9 @@ func decodeResource(raw json.RawMessage) (Resource, error) {
 		return Resource{}, invalid("actions outside the closed set")
 	}
 	var err error
+	if r.Before, err = optionalObject(change["before"]); err != nil {
+		return Resource{}, err
+	}
 	if r.After, err = optionalObject(change["after"]); err != nil {
 		return Resource{}, err
 	}
@@ -254,6 +242,45 @@ func decodeResource(raw json.RawMessage) (Resource, error) {
 		return Resource{}, err
 	}
 	return r, nil
+}
+
+// identity reads the address, mode, type, name, provider and index of a
+// resource of a plan or a state, r.ModuleAddress already set, and refuses an
+// address inconsistent with them.
+func identity(m map[string]json.RawMessage, r *Resource) error {
+	var mode string
+	for key, dst := range map[string]*string{"address": &r.Address, "mode": &mode, "type": &r.Type, "name": &r.Name, "provider_name": &r.ProviderName} {
+		if json.Unmarshal(m[key], dst) != nil || *dst == "" {
+			return invalid("resource field " + key)
+		}
+	}
+	r.Mode = Mode(mode)
+	switch {
+	case r.Mode != ModeManaged && r.Mode != ModeData:
+		return invalid("resource mode")
+	case !typeRe.MatchString(r.Type) || !nameRe.MatchString(r.Name):
+		return invalid("resource type or name")
+	case !providerRe.MatchString(r.ProviderName):
+		return invalid("resource provider")
+	}
+	want := r.Type + "." + r.Name
+	if r.Mode == ModeData {
+		want = "data." + want
+	}
+	if r.ModuleAddress != "" {
+		want = r.ModuleAddress + "." + want
+	}
+	if raw, ok := m["index"]; ok {
+		idx, err := indexSuffix(raw)
+		if err != nil {
+			return err
+		}
+		want += idx
+	}
+	if r.Address != want {
+		return invalid("address inconsistent with module, mode, type, name and index")
+	}
+	return nil
 }
 
 // indexSuffix is the address suffix of an index: [n] or ["key"].
