@@ -2,6 +2,18 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 4 (Claude Code)
+
+- **Livré** : portées SMT, vecteurs de 128 bits, noms réservés (jw), valeurs par `check-sat`, contrôle des dépendances par `go list -deps` (jy).
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `REMPART_REQUIRE_SANDBOX=1 go test ./internal/verify/... -count=1` | ok |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/verify/adapters/z3/ -run TestZ3Real -v` | 6 PASS |
+  | `go test ./internal/archtest/ -run '^TestVerifyNoCloud$' -v` | PASS (3 sous-tests) |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 3b (Claude Code)
 
 - **Livré** : deux tests de propriété de l'abaissement.

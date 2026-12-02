@@ -1,7 +1,13 @@
 package archtest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +137,41 @@ func TestVerifyNoCloud(t *testing.T) {
 	if v := Check(m, pkgs, []Rule{r}); len(v) != 0 {
 		t.Errorf("violations: %s", formatViolations(v))
 	}
+	t.Run("deps_negative_controls", func(t *testing.T) {
+		graph := map[string][]string{
+			m + "/internal/verify":             {m + "/internal/verify/adapters/z3", "net/netip"},
+			m + "/internal/verify/adapters/z3": {m + "/internal/validate", "example.com/lib"},
+			m + "/internal/validate":           {"net/http"},
+			"example.com/lib":                  {"github.com/aws/aws-sdk-go-v2/aws"},
+			m + "/internal/verify/smt":         {"example.com/other"},
+			"example.com/other":                {"net"},
+			"github.com/aws/aws-sdk-go-v2/aws": nil,
+			"net/http":                         nil,
+			"net":                              nil,
+			"net/netip":                        nil,
+		}
+		roots := []string{m + "/internal/verify", m + "/internal/verify/adapters/z3", m + "/internal/verify/smt"}
+		if got := cloudDeps(graph, roots); !slices.Equal(got, []string{"github.com/aws/aws-sdk-go-v2/aws"}) {
+			t.Errorf("cloud reached: %q, want the AWS SDK through a third-party module", got)
+		}
+		if got := networkDeps(m, graph, roots); !slices.Equal(got, []string{"net"}) {
+			t.Errorf("network reached outside internal/validate: %q, want net only (net/http is behind validate, net/netip admitted)", got)
+		}
+	})
+
+	t.Run("deps_repository", func(t *testing.T) {
+		graph, roots := depsGraph(t, m)
+		if len(roots) < 3 {
+			t.Fatalf("roots %q, want the packages of internal/verify", roots)
+		}
+		if got := cloudDeps(graph, roots); len(got) != 0 {
+			t.Errorf("internal/verify reaches cloud SDKs %q", got)
+		}
+		if got := networkDeps(m, graph, roots); len(got) != 0 {
+			t.Errorf("internal/verify reaches %q outside internal/validate", got)
+		}
+	})
+
 	reached := map[string]bool{}
 	for _, p := range Closure(m, pkgs, underRoots(pkgs, []string{"internal/verify"})) {
 		reached[p] = true
@@ -191,4 +232,80 @@ func TestVerifyAdapters(t *testing.T) {
 	if v := Check(m, pkgs, []Rule{r}); len(v) != 0 {
 		t.Errorf("violations: %s", formatViolations(v))
 	}
+}
+
+// depsGraph reads go list -deps -json ./internal/verify/...: every package
+// the verifier links, third-party modules and the standard library included.
+func depsGraph(t *testing.T, m string) (map[string][]string, []string) {
+	t.Helper()
+	dir, fsys := repoRoot(t)
+	trackSources(t, fsys)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "list", "-deps", "-json", "./internal/verify/...")
+	cmd.Dir = dir
+	cmd.Env = goListEnv(os.Environ())
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list -deps: %v", err)
+	}
+	graph := map[string][]string{}
+	var roots []string
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var p struct {
+			ImportPath string
+			Imports    []string
+		}
+		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatalf("go list -deps output: %v", err)
+		}
+		graph[p.ImportPath] = p.Imports
+		if p.ImportPath == m+"/internal/verify" || strings.HasPrefix(p.ImportPath, m+"/internal/verify/") {
+			roots = append(roots, p.ImportPath)
+		}
+	}
+	return graph, roots
+}
+
+// reachFrom returns, sorted, the packages reachable from roots for which bad
+// holds, never walking into a package for which skip holds.
+func reachFrom(graph map[string][]string, roots []string, skip, bad func(string) bool) []string {
+	seen := map[string]bool{}
+	stack := slices.Clone(roots)
+	var out []string
+	for len(stack) > 0 {
+		p := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[p] || skip(p) {
+			continue
+		}
+		seen[p] = true
+		if bad(p) {
+			out = append(out, p)
+		}
+		stack = append(stack, graph[p]...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// cloudDeps: the cloud SDKs reachable from roots, through any package.
+func cloudDeps(graph map[string][]string, roots []string) []string {
+	return reachFrom(graph, roots, func(string) bool { return false }, func(p string) bool {
+		return strings.HasPrefix(p, "github.com/aws/") || strings.HasPrefix(p, "github.com/Azure/")
+	})
+}
+
+// networkDeps: net and net/http reachable from roots outside the paths
+// through internal/validate (ADR 0017 D18); net/netip is pure computation.
+func networkDeps(m string, graph map[string][]string, roots []string) []string {
+	validate := m + "/internal/validate"
+	return reachFrom(graph, roots, func(p string) bool {
+		return p == validate || strings.HasPrefix(p, validate+"/")
+	}, func(p string) bool {
+		return p == "net" || p == "net/http" || strings.HasPrefix(p, "net/http/")
+	})
 }

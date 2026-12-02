@@ -14,7 +14,8 @@
 - **Cycle 2 fait** (Claude Code) : schéma des invariants, `verify.LoadInvariants`, empreintes, cibles collantes, fuzz. Forme canonique provisoire à remplacer par celle de P3 (voir STATUS).
 - **Cycle 3a fait** (Claude Code) : `verify.LowerNetwork`, `Network.Concrete`, `Network.Under`, couverture, plages privées partagées dans `internal/plan`. Détail et limites dans `docs/STATUS.md`.
 - **Cycle 3b fait** (Claude Code) : `TestLoweringMonotone`, `TestIaCInternetImpliesFormalSource`.
-- **Prochaine action : cycle 4** du plan : grammaire SMT (`Script.Push`, `Script.Pop`, `BV128`, équilibre des portées), obligation (jw) (identifiants générés `n<k>`, `a<k>`, `r<k>`, indices attribués après tri, jamais composés du texte du plan), lecture des témoins par seconde exécution aux positions `sat` dans une obligation à plusieurs portées, obligation (jy) (`TestVerifyNoCloud` fondé sur `go list -deps -json`, `net` et `net/http` interdits hors chemin par `internal/validate`, `net/netip` admis).
+- **Cycle 4 fait** (Claude Code) : portées SMT, `BV128`, noms réservés (jw), `Obligation.WithValues`, valeurs par `check-sat` dans l'adaptateur, (jy). Obligations de P1 restantes dans P2 : aucune (seules (js) avant M4 et (ju) avant D2 restent ouvertes).
+- **Prochaine action : cycle 5** du plan : encodage SMT de `reach` (`verify.Compile`, `encodeNetwork`), identifiants `n<k>`, `a<k>`, `r<k>` attribués après tri ; corpus de `reach` déplacé en `internal/graph/reach/testdata/models/*.json`, relu par les tests de `reach` eux-mêmes sans toucher `compute.go`, `model.go`, `subset.go`, `fromgraph.go` (critère 5 : `git diff --quiet 387fcc8 -- ...`) ; `TestEncodeDeterministic`, `TestObligationHasNoPlanText`, `TestSMTAgreesWithReach` (intégration, isolation exigée).
 
 ## Contexte et découpage de la tâche
 

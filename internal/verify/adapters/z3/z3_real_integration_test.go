@@ -108,7 +108,7 @@ func TestZ3RealUnknown(t *testing.T) {
 	z := realZ3(t)
 	// Outside the grammar of Script (reals): the raw path of the tests.
 	script := []byte(header + "(set-logic ALL)\n(declare-const x Real)\n(assert (= (^ 2.0 x) 3.0))\n(check-sat)\n")
-	out, err := z.check(context.Background(), script, 1, nil, realLimits)
+	out, err := z.check(context.Background(), script, 1, rawValues(script), nil, realLimits)
 	if err != nil || len(out.Results) != 1 || out.Results[0] != smt.ResultUnknown {
 		t.Fatalf("outcome %+v %v, want unknown", out, err)
 	}
@@ -123,7 +123,7 @@ func TestZ3RealTimeout(t *testing.T) {
 	l := realLimits
 	l.Timeout = time.Second
 	start := time.Now()
-	out, err := z.check(context.Background(), script, 1, nil, l)
+	out, err := z.check(context.Background(), script, 1, rawValues(script), nil, l)
 	switch {
 	case errors.Is(err, smt.ErrTimeout):
 	case err == nil && len(out.Results) == 1 && out.Results[0] == smt.ResultTimeout:
@@ -145,8 +145,46 @@ func TestZ3RealMemory(t *testing.T) {
 		"(assert (= (bvmul x y) #x00000000000000000000000000000000c90fdaa22168c234c4c6628b80dc1cd1))\n(check-sat)\n")
 	l := realLimits
 	l.MemoryMiB = 16
-	out, err := z.check(context.Background(), script, 1, nil, l)
+	out, err := z.check(context.Background(), script, 1, rawValues(script), nil, l)
 	if !errors.Is(err, smt.ErrSolver) || len(out.Results) != 0 {
 		t.Fatalf("outcome %+v %v, want ErrSolver and no result", out, err)
+	}
+}
+
+// TestZ3RealScopes: an obligation of one scope per target, values asked by
+// a second run at the sat positions only, inside their scope (ADR 0017 D7).
+func TestZ3RealScopes(t *testing.T) {
+	z := realZ3(t)
+	s := smt.NewScript(smt.LogicQFBV)
+	if err := s.DeclareBV("n0", 128); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Assert(smt.ULE(smt.Sym("n0"), smt.BV128(0, 10))); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []uint64{7, 42, 9} {
+		if err := s.Push(); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Assert(smt.Eq(smt.Sym("n0"), smt.BV128(0, v))); err != nil {
+			t.Fatal(err)
+		}
+		s.CheckSat()
+		if err := s.Pop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := s.Obligation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := z.Check(context.Background(), o, [][]string{{"n0"}, {"n0"}, {"n0"}}, realLimits)
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !reflect.DeepEqual(out.Results, []smt.Result{smt.ResultSat, smt.ResultUnsat, smt.ResultSat}) ||
+		out.Values[0]["n0"] != "#x00000000000000000000000000000007" || out.Values[1] != nil ||
+		out.Values[2]["n0"] != "#x00000000000000000000000000000009" {
+		t.Fatalf("outcome %+v", out)
 	}
 }

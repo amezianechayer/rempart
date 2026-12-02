@@ -42,6 +42,19 @@ func fakeZ3(args []string) int {
 	}
 	first, _, _ := strings.Cut(string(data), "\n")
 	mode := strings.TrimPrefix(first, "; fake:")
+	if seq, ok := strings.CutPrefix(mode, "seq:"); ok {
+		return fakeSequence(string(data), strings.Split(seq, ","))
+	}
+	if seq, ok := strings.CutPrefix(mode, "flip:"); ok {
+		// The second run (with get-value) answers the opposite results.
+		results := strings.Split(seq, ",")
+		if strings.Contains(string(data), "(get-value") {
+			for i, r := range results {
+				results[i] = map[string]string{"sat": "unsat", "unsat": "sat"}[r]
+			}
+		}
+		return fakeSequence(string(data), results)
+	}
 	switch mode {
 	case "sat", "unsat", "unknown":
 		fmt.Println(mode)
@@ -65,6 +78,57 @@ func fakeZ3(args []string) int {
 		fmt.Println("(error \"unknown mode\")")
 	}
 	return 0
+}
+
+// fakeSequence answers each check-sat with the next result, and each
+// get-value with a block giving every asked identifier the value #x0000002a.
+func fakeSequence(text string, results []string) int {
+	i := 0
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case line == "(check-sat)":
+			if i < len(results) {
+				fmt.Println(results[i])
+			}
+			i++
+		case strings.HasPrefix(line, "(get-value ("):
+			names := strings.Fields(strings.TrimSuffix(strings.TrimPrefix(line, "(get-value ("), "))"))
+			for k, n := range names {
+				open, closing := " (", ")"
+				if k == 0 {
+					open = "(("
+				}
+				if k == len(names)-1 {
+					closing = "))"
+				}
+				fmt.Println(open + n + " #x0000002a" + closing)
+			}
+		}
+	}
+	return 0
+}
+
+// rawValues inserts, in a raw text of the tests, the get-value of a check
+// right after it, as Obligation.WithValues does for a sealed obligation.
+func rawValues(text []byte) func([][]string) ([]byte, error) {
+	return func(want [][]string) ([]byte, error) {
+		var b strings.Builder
+		c := 0
+		for _, line := range strings.SplitAfter(string(text), "\n") {
+			b.WriteString(line)
+			if line == "(check-sat)\n" {
+				if c < len(want) && want[c] != nil {
+					gv, err := smt.GetValue(want[c])
+					if err != nil {
+						return nil, err
+					}
+					b.Write(gv)
+				}
+				c++
+			}
+		}
+		return []byte(b.String()), nil
+	}
 }
 
 // requireIsolation skips without the full isolation, and fails instead
@@ -143,7 +207,7 @@ func TestZ3AdapterWrongVersion(t *testing.T) {
 func TestZ3AdapterCorruptOutput(t *testing.T) {
 	z := newFake(t)
 	for _, mode := range []string{"corrupt", "exit", "nope"} {
-		out, err := z.check(context.Background(), script(mode), 1, nil, limits)
+		out, err := z.check(context.Background(), script(mode), 1, rawValues(script(mode)), nil, limits)
 		if !errors.Is(err, smt.ErrSolver) || len(out.Results) != 0 {
 			t.Errorf("%s: %+v %v, want ErrSolver and no result", mode, out, err)
 		}
@@ -154,12 +218,12 @@ func TestZ3AdapterCorruptOutput(t *testing.T) {
 // over its bound, are solver errors.
 func TestZ3AdapterOutputTooLarge(t *testing.T) {
 	z := newFake(t)
-	if _, err := z.check(context.Background(), script("big"), 1, nil, limits); !errors.Is(err, smt.ErrSolver) {
+	if _, err := z.check(context.Background(), script("big"), 1, rawValues(script("big")), nil, limits); !errors.Is(err, smt.ErrSolver) {
 		t.Errorf("output too large: %v, want ErrSolver", err)
 	}
 	small := limits
 	small.MaxInputBytes = 16
-	if _, err := z.check(context.Background(), script("sat"), 1, nil, small); !errors.Is(err, smt.ErrSolver) {
+	if _, err := z.check(context.Background(), script("sat"), 1, rawValues(script("sat")), nil, small); !errors.Is(err, smt.ErrSolver) {
 		t.Errorf("obligation too large: %v, want ErrSolver", err)
 	}
 }
@@ -181,25 +245,41 @@ func TestZ3AdapterChecksum(t *testing.T) {
 func TestZ3AdapterNominal(t *testing.T) {
 	z := newFake(t)
 	for _, mode := range []string{"sat", "unsat", "unknown"} {
-		out, err := z.check(context.Background(), script(mode), 1, nil, limits)
+		out, err := z.check(context.Background(), script(mode), 1, rawValues(script(mode)), nil, limits)
 		if err != nil || len(out.Results) != 1 || string(out.Results[0]) != mode {
 			t.Errorf("%s: %+v %v", mode, out, err)
 		}
 	}
-	out, err := z.check(context.Background(), script("values"), 1, [][]string{{"x0"}}, limits)
+	out, err := z.check(context.Background(), script("values"), 1, rawValues(script("values")), [][]string{{"x0"}}, limits)
 	if err != nil || out.Results[0] != smt.ResultSat || out.Values[0]["x0"] != "#x0000002a" {
 		t.Errorf("values: %+v %v, want sat and x0 = #x0000002a", out, err)
 	}
-	if out, err := z.check(context.Background(), script("unsat"), 1, [][]string{{"x0"}}, limits); err != nil || out.Results[0] != smt.ResultUnsat || out.Values[0] != nil {
+	if out, err := z.check(context.Background(), script("unsat"), 1, rawValues(script("unsat")), [][]string{{"x0"}}, limits); err != nil || out.Results[0] != smt.ResultUnsat || out.Values[0] != nil {
 		t.Errorf("values asked on unsat: %+v %v, want unsat without values", out, err)
 	}
 	short := limits
 	short.Timeout = time.Second
-	if _, err := z.check(context.Background(), script("sleep"), 1, nil, short); !errors.Is(err, smt.ErrTimeout) {
+	if _, err := z.check(context.Background(), script("sleep"), 1, rawValues(script("sleep")), nil, short); !errors.Is(err, smt.ErrTimeout) {
 		t.Errorf("sleep: %v, want ErrTimeout", err)
 	}
 	// Obligation (jr): the port takes a sealed obligation; the zero one,
 	// which no Script produced, is refused before any run.
+	// Values per check: asked after the sat checks only, by a second run
+	// whose results must agree with the first.
+	multi := []byte("; fake:seq:sat,unsat,sat\n(check-sat)\n(check-sat)\n(check-sat)\n")
+	want := [][]string{{"x0"}, {"x0"}, {"x0", "x1"}}
+	if out, err := z.check(context.Background(), multi, 3, rawValues(multi), want, limits); err != nil ||
+		len(out.Results) != 3 || out.Results[1] != smt.ResultUnsat || out.Values[0]["x0"] != "#x0000002a" ||
+		out.Values[1] != nil || out.Values[2]["x1"] != "#x0000002a" {
+		t.Errorf("values per check: %+v %v", out, err)
+	}
+	flip := []byte("; fake:flip:sat,unsat\n(check-sat)\n(check-sat)\n")
+	if _, err := z.check(context.Background(), flip, 2, rawValues(flip), [][]string{{"x0"}, nil}, limits); !errors.Is(err, smt.ErrSolver) {
+		t.Errorf("second run disagreeing: %v, want ErrSolver", err)
+	}
+	if _, err := z.check(context.Background(), multi, 3, rawValues(multi), [][]string{{"x0"}}, limits); !errors.Is(err, smt.ErrSolver) {
+		t.Errorf("values for fewer checks than the obligation: %v, want ErrSolver", err)
+	}
 	if _, err := z.Check(context.Background(), smt.Obligation{}, nil, limits); !errors.Is(err, smt.ErrSolver) {
 		t.Errorf("zero obligation: %v, want ErrSolver", err)
 	}

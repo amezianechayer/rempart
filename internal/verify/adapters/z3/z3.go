@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -95,24 +96,33 @@ func (z *Z3) run(ctx context.Context, obligation []byte, args []string, timeout 
 }
 
 // Check runs a sealed obligation: z3 -smt2 -T -memory under isolation, output
-// read strictly. Values are asked by a second run, after a sat result only,
-// and only for an obligation of one check-sat. The number of check-sat comes
-// from the obligation, never from a search in its text (obligation (jr)).
+// read strictly. wantValues has one entry per check-sat (or is nil); values
+// are asked by a second run, only at the checks the first run found sat,
+// right after them inside their scope, and the second run must give the same
+// results. The number of check-sat comes from the obligation, never from a
+// search in its text (obligation (jr)).
 func (z *Z3) Check(ctx context.Context, o smt.Obligation, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
-	return z.check(ctx, o.Text(), o.Checks(), wantValues, l)
+	withValues := func(want [][]string) ([]byte, error) {
+		v, err := o.WithValues(want)
+		if err != nil {
+			return nil, err
+		}
+		return v.Text(), nil
+	}
+	return z.check(ctx, o.Text(), o.Checks(), withValues, wantValues, l)
 }
 
-// check runs a text whose number of check-sat is known. Only Check (sealed
-// obligations) and the tests of this package call it.
-func (z *Z3) check(ctx context.Context, script []byte, checks int, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
+// check runs a text whose number of check-sat is known; withValues renders
+// it with get-value commands. Only Check (sealed obligations) and the tests
+// of this package call it.
+func (z *Z3) check(ctx context.Context, script []byte, checks int, withValues func([][]string) ([]byte, error), wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
 	switch {
 	case l.Timeout <= 0 || l.MemoryMiB <= 0 || l.MaxInputBytes <= 0 || l.MaxOutputBytes <= 0:
 		return smt.Outcome{}, fmt.Errorf("%w: limits", smt.ErrSolver)
 	case len(script) == 0 || len(script) > l.MaxInputBytes:
 		return smt.Outcome{}, fmt.Errorf("%w: obligation size", smt.ErrSolver)
-	}
-	if checks <= 0 || (wantValues != nil && (len(wantValues) != 1 || checks != 1)) {
-		return smt.Outcome{}, fmt.Errorf("%w: values for one check-sat only", smt.ErrSolver)
+	case checks <= 0 || (wantValues != nil && len(wantValues) != checks):
+		return smt.Outcome{}, fmt.Errorf("%w: values for another number of checks", smt.ErrSolver)
 	}
 	secs := int((l.Timeout + time.Second - 1) / time.Second)
 	args := []string{"-smt2", "-T:" + strconv.Itoa(secs), "-memory:" + strconv.Itoa(l.MemoryMiB), obligationFile}
@@ -124,23 +134,33 @@ func (z *Z3) check(ctx context.Context, script []byte, checks int, wantValues []
 	if err != nil {
 		return smt.Outcome{}, err
 	}
-	if wantValues == nil || wantValues[0] == nil || out.Results[0] != smt.ResultSat {
+	asked := make([][]string, len(out.Results))
+	asking := false
+	for i, r := range out.Results {
+		if r == smt.ResultSat && i < len(wantValues) && wantValues[i] != nil {
+			asked[i], asking = wantValues[i], true
+		}
+	}
+	if !asking {
 		return out, nil
 	}
-	gv, err := smt.GetValue(wantValues[0])
+	text, err := withValues(asked)
 	if err != nil {
 		return smt.Outcome{}, err
 	}
-	res, err = z.run(ctx, append(append([]byte{}, script...), gv...), args, l.Timeout+grace, l.MaxOutputBytes)
+	if len(text) > l.MaxInputBytes {
+		return smt.Outcome{}, fmt.Errorf("%w: obligation size", smt.ErrSolver)
+	}
+	res, err = z.run(ctx, text, args, l.Timeout+grace, l.MaxOutputBytes)
 	if err != nil {
 		return smt.Outcome{}, err
 	}
-	withValues, err := smt.ParseOutcome(res.Stdout, 1, wantValues)
+	withVals, err := smt.ParseOutcome(res.Stdout, checks, asked)
 	if err != nil {
 		return smt.Outcome{}, err
 	}
-	if withValues.Results[0] != smt.ResultSat {
+	if !slices.Equal(withVals.Results, out.Results) {
 		return smt.Outcome{}, fmt.Errorf("%w: second run disagrees", smt.ErrSolver)
 	}
-	return withValues, nil
+	return withVals, nil
 }
