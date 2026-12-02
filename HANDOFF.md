@@ -21,8 +21,8 @@
 - **Décision humaine (2026-12-02) : méthode allégée** jusqu'à la clôture de M3P (voir `AGENTS.md`, section « Revues indépendantes ») : ni `architect` ni `acceptance-verifier` par tâche, cycles plus gros, revue sécurité par tâche maintenue.
 - **Cycles 1 à 6 de P2a faits** (Claude Code) : plan et transition, faits typés, invariants, abaissement réseau, encodage SMT, concordance avec `reach` (212 modèles), moteur et statuts, scénarios 01, 02, 14, `docs/architecture/FORMAL_MODEL.md` et `MODEL_LIMITATIONS.md`. Critères de P2 relevant de P2a exécutés et consignés dans STATUS (tous verts). **Revue sécurité de P2a en cours** : son verdict et ses obligations seront dans STATUS.
 - **Revue sécurité de P2a : première passe BLOCK (4 hauts), corrigés dans `e8be1be` ; seconde passe en cours** (verdict dans STATUS).
-- **H4 réfutée** : l'amendement 11 de l'ADR 0017 (IAM par automates en Go, obligation propositionnelle) attend l'acceptation de l'humain. **Ne pas coder P2b avant.**
-- **Prochaine action** : si la seconde passe est PASS, clore P2a (phase `free`, mise à jour des trois fichiers) ; puis, l'amendement 11 accepté, P2b.
+- **H4 réfutée ; amendement 11 de l'ADR 0017 accepté par l'humain** : IAM par automates en Go, obligation propositionnelle (voir l'ADR, section « Amendements demandés », point 11).
+- **Prochaine action** : si la seconde passe est PASS, clore P2a (phase `free`, mise à jour des trois fichiers) ; puis P2b selon l'amendement 11.
 
 ## Contexte et découpage de la tâche
 
