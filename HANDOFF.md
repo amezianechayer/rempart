@@ -40,7 +40,7 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
 2. **M3P P1 `smt-toolchain` : close le 2026-12-02** (revue PASS, acceptation PASS). Obligations (jr) à (jy) dans `docs/STATUS.md` : (jr), (jt), (jv), (jw), (jx), (jy) se traitent dans P2, (jr) en premier (type scellé `smt.Obligation` avant `Compile`).
-3. **Prochaine tâche : P2 `formal-model`** (ADR 0017, section P2 ; garde de taille P2a/P2b). Puis P3 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
+3. **En cours : P2 `formal-model`** ; étape 0 faite ((jr), (jx), (jt) closes) ; suite : P2a (faits typés `internal/plan`, invariants, abaissement, concordance réseau, scénarios 1, 2, 14), puis P2b. Restent dans P2 : (jv), (jw), (jy). Tâche initiale : (ADR 0017, section P2 ; garde de taille P2a/P2b). Puis P3 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
 
 ## Travaux suspendus (ne pas reprendre avant la fin de M3P)
 

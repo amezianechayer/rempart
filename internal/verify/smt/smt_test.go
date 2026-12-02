@@ -202,3 +202,40 @@ func TestOutcomeNeverVerifiedByDefault(t *testing.T) {
 		t.Error("ErrTimeout and ErrSolver must be distinct")
 	}
 }
+
+// TestObligationSealed proves obligation (jr): the solver takes a sealed
+// obligation that only Script produces; its text is the rendered script and
+// is never shared with the caller; the zero obligation has no check.
+func TestObligationSealed(t *testing.T) {
+	s := smt.NewScript(smt.LogicQFBV)
+	if err := s.DeclareBV("x0", 32); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Assert(smt.Eq(smt.Sym("x0"), smt.BV(1, 32))); err != nil {
+		t.Fatal(err)
+	}
+	s.CheckSat()
+	s.CheckSat()
+	o, err := s.Obligation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(o.Text()) != string(b) || o.Checks() != 2 {
+		t.Fatalf("obligation %q with %d checks, want the script text and 2 checks", o.Text(), o.Checks())
+	}
+	o.Text()[0] = 'X'
+	if string(o.Text()) != string(b) {
+		t.Error("the text of an obligation is shared with its caller")
+	}
+	var zero smt.Obligation
+	if zero.Checks() != 0 || zero.Text() != nil {
+		t.Errorf("zero obligation: %d checks, text %q", zero.Checks(), zero.Text())
+	}
+	if _, err := smt.NewScript(smt.LogicQFBV).Obligation(); !errors.Is(err, smt.ErrSolver) {
+		t.Errorf("obligation without check-sat: %v, want ErrSolver", err)
+	}
+}

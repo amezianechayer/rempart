@@ -46,11 +46,35 @@ type Limits struct {
 // SolverInfo identifies the solver of an outcome (it enters every RPA).
 type SolverInfo struct{ Name, Version, SHA256 string }
 
-// Solver runs a script. wantValues has one entry per check-sat of the script:
-// nil, or the generated identifiers whose values are asked when that check is
-// sat. ErrTimeout and ErrSolver are the only failures.
+// Obligation is a rendered script, sealed: only Script.Obligation produces
+// one, so no text outside the closed grammar of Script (echo, set-info,
+// quoted symbols, strings) ever reaches the solver through the port
+// (obligation (jr), T210). The zero Obligation has no check and is refused.
+type Obligation struct {
+	text   []byte
+	checks int
+}
+
+// Text returns a copy of the text of the obligation (nil for the zero one).
+func (o Obligation) Text() []byte {
+	if o.text == nil {
+		return nil
+	}
+	return bytes.Clone(o.text)
+}
+
+// Checks returns the number of check-sat commands of the obligation.
+func (o Obligation) Checks() int { return o.checks }
+
+// Solver runs an obligation. wantValues has one entry per check-sat: nil, or
+// the generated identifiers whose values are asked when that check is sat.
+//
+// A timeout has two forms, both read as TIMEOUT (obligation (jx)): the solver
+// reports its own delay (a nil error and ResultTimeout in Outcome), or the run
+// is stopped at the delay and its grace (ErrTimeout). Every other failure is
+// ErrSolver; an unknown, a timeout or an error is never a sat or an unsat.
 type Solver interface {
-	Check(ctx context.Context, script []byte, wantValues [][]string, l Limits) (Outcome, error)
+	Check(ctx context.Context, o Obligation, wantValues [][]string, l Limits) (Outcome, error)
 	Info() SolverInfo
 }
 
@@ -242,6 +266,16 @@ func (s *Script) Bytes() ([]byte, error) {
 		b.WriteString("(check-sat)\n")
 	}
 	return b.Bytes(), nil
+}
+
+// Obligation renders the script (Bytes) and seals it with its number of
+// check-sat commands.
+func (s *Script) Obligation() (Obligation, error) {
+	b, err := s.Bytes()
+	if err != nil {
+		return Obligation{}, err
+	}
+	return Obligation{text: b, checks: s.checks}, nil
 }
 
 // GetValue renders the get-value command of names, for a second run of a

@@ -398,6 +398,12 @@ func TestStaticGateRefusesCodeExecution(t *testing.T) {
 	t.Run("empty_module", func(t *testing.T) {
 		requireFinding(t, Static(moduleFS(map[string]string{"README.md": "# x\n"}), ModeModule), CodeStaticFile, ".")
 	})
+	t.Run("solver_obligation_refused", func(t *testing.T) {
+		// Obligation (jt): toolexec admits obligation.smt2 at the root of a
+		// workspace for the solver; a bundle or a module never brings one.
+		requireFinding(t, Static(bundleFS(with(goodBundle(), map[string]string{"obligation.smt2": "(check-sat)\n"})), ModeBundle), CodeStaticFile, "obligation.smt2")
+		requireFinding(t, Static(moduleFS(map[string]string{"main.tf": "locals {}\n", "obligation.smt2": "(check-sat)\n"}), ModeModule), CodeStaticFile, "obligation.smt2")
+	})
 	t.Run("tree_over_its_bound", func(t *testing.T) {
 		// Obligation (iz): a total budget for the tree.
 		files := goodBundle()

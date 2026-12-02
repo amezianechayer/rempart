@@ -311,6 +311,8 @@ func TestToolexecWorkspace(t *testing.T) {
 		".terraformrc", "terraform.rc", "x_override.tf", "override.tf", "main.tf.json", "main.tofu",
 		".terraform/providers/x", ".tflint.hcl", ".checkov.yaml", ".trivyignore", "trivy.yaml", "run.sh", "README",
 		"modules/.hidden/main.tf", "Main.tf",
+		// Obligation (jt): the obligation of the solver, at the root only.
+		"x/obligation.smt2", "obligation.smt2.bak", "Obligation.smt2", "x.smt2",
 	} {
 		if err := ws.WriteFile(rel, []byte("x")); !errors.Is(err, ErrSpec) {
 			t.Errorf("WriteFile(%q) = %v, want ErrSpec (outside the closed list)", rel, err)
@@ -318,7 +320,7 @@ func TestToolexecWorkspace(t *testing.T) {
 	}
 	for _, rel := range []string{
 		".terraform.lock.hcl", "README.md", "SECURITY.md", "tests/main.tftest.hcl", "charts/argo-cd-7.7.0.tgz",
-		"rempart-bundle.json", "examples/basic/main.tf",
+		"rempart-bundle.json", "examples/basic/main.tf", "obligation.smt2",
 	} {
 		if err := ws.WriteFile(rel, []byte("x")); err != nil {
 			t.Errorf("WriteFile(%q) = %v, want admitted", rel, err)

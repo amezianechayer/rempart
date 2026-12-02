@@ -5,7 +5,6 @@
 package z3
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -95,21 +94,24 @@ func (z *Z3) run(ctx context.Context, obligation []byte, args []string, timeout 
 	return res, nil
 }
 
-// Check runs the obligation: z3 -smt2 -T -memory under isolation, output read
-// strictly. Values are asked by a second run, after a sat result only, and
-// only for an obligation of one check-sat.
-func (z *Z3) Check(ctx context.Context, script []byte, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
+// Check runs a sealed obligation: z3 -smt2 -T -memory under isolation, output
+// read strictly. Values are asked by a second run, after a sat result only,
+// and only for an obligation of one check-sat. The number of check-sat comes
+// from the obligation, never from a search in its text (obligation (jr)).
+func (z *Z3) Check(ctx context.Context, o smt.Obligation, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
+	return z.check(ctx, o.Text(), o.Checks(), wantValues, l)
+}
+
+// check runs a text whose number of check-sat is known. Only Check (sealed
+// obligations) and the tests of this package call it.
+func (z *Z3) check(ctx context.Context, script []byte, checks int, wantValues [][]string, l smt.Limits) (smt.Outcome, error) {
 	switch {
 	case l.Timeout <= 0 || l.MemoryMiB <= 0 || l.MaxInputBytes <= 0 || l.MaxOutputBytes <= 0:
 		return smt.Outcome{}, fmt.Errorf("%w: limits", smt.ErrSolver)
 	case len(script) == 0 || len(script) > l.MaxInputBytes:
 		return smt.Outcome{}, fmt.Errorf("%w: obligation size", smt.ErrSolver)
 	}
-	checks := bytes.Count(script, []byte("\n(check-sat)\n"))
-	if bytes.HasPrefix(script, []byte("(check-sat)\n")) {
-		checks++
-	}
-	if checks == 0 || (wantValues != nil && (len(wantValues) != 1 || checks != 1)) {
+	if checks <= 0 || (wantValues != nil && (len(wantValues) != 1 || checks != 1)) {
 		return smt.Outcome{}, fmt.Errorf("%w: values for one check-sat only", smt.ErrSolver)
 	}
 	secs := int((l.Timeout + time.Second - 1) / time.Second)

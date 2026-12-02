@@ -44,7 +44,7 @@ func realZ3(t *testing.T) *Z3 {
 
 var realLimits = smt.Limits{Timeout: 10 * time.Second, MemoryMiB: 512, MaxInputBytes: 1 << 20, MaxOutputBytes: 1 << 16}
 
-func bvScript(t *testing.T, asserts ...smt.Expr) []byte {
+func bvScript(t *testing.T, asserts ...smt.Expr) smt.Obligation {
 	t.Helper()
 	s := smt.NewScript(smt.LogicQFBV)
 	if err := s.DeclareBV("x0", 32); err != nil {
@@ -59,11 +59,11 @@ func bvScript(t *testing.T, asserts ...smt.Expr) []byte {
 		}
 	}
 	s.CheckSat()
-	b, err := s.Bytes()
+	o, err := s.Obligation()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	return o
 }
 
 const header = "(set-option :produce-models true)\n(set-option :random-seed 0)\n"
@@ -106,8 +106,9 @@ func TestZ3RealUnsat(t *testing.T) {
 // unknown, read as such.
 func TestZ3RealUnknown(t *testing.T) {
 	z := realZ3(t)
+	// Outside the grammar of Script (reals): the raw path of the tests.
 	script := []byte(header + "(set-logic ALL)\n(declare-const x Real)\n(assert (= (^ 2.0 x) 3.0))\n(check-sat)\n")
-	out, err := z.Check(context.Background(), script, nil, realLimits)
+	out, err := z.check(context.Background(), script, 1, nil, realLimits)
 	if err != nil || len(out.Results) != 1 || out.Results[0] != smt.ResultUnknown {
 		t.Fatalf("outcome %+v %v, want unknown", out, err)
 	}
@@ -122,7 +123,7 @@ func TestZ3RealTimeout(t *testing.T) {
 	l := realLimits
 	l.Timeout = time.Second
 	start := time.Now()
-	out, err := z.Check(context.Background(), script, nil, l)
+	out, err := z.check(context.Background(), script, 1, nil, l)
 	switch {
 	case errors.Is(err, smt.ErrTimeout):
 	case err == nil && len(out.Results) == 1 && out.Results[0] == smt.ResultTimeout:
@@ -144,7 +145,7 @@ func TestZ3RealMemory(t *testing.T) {
 		"(assert (= (bvmul x y) #x00000000000000000000000000000000c90fdaa22168c234c4c6628b80dc1cd1))\n(check-sat)\n")
 	l := realLimits
 	l.MemoryMiB = 16
-	out, err := z.Check(context.Background(), script, nil, l)
+	out, err := z.check(context.Background(), script, 1, nil, l)
 	if !errors.Is(err, smt.ErrSolver) || len(out.Results) != 0 {
 		t.Fatalf("outcome %+v %v, want ErrSolver and no result", out, err)
 	}
