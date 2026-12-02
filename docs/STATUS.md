@@ -1194,6 +1194,12 @@ Préalables humains (étape H0 du plan) :
 - ~~Session cloud : autoriser `vuln.go.dev`~~ : **fait par l'humain le 2026-09-27**. Vérifié : HTTP 200, `go tool govulncheck ./...` « No vulnerabilities found. », `make verify` rc=0 sur `74283c9`. Le binaire `govulncheck` du PATH (construit en go1.26) échoue sur les paquets go1.27 : seul `go tool govulncheck` (celui du Makefile) fait foi. Docker : disponible dans la session en lançant `dockerd` (voir « Prochaine tâche »).
 
 ## Journal
+
+- 2026-12-02, P2a, reprise après accord humain : correctif de préparation de test, aucune assertion modifiée. Chmod de la fixture avant altération, motif déjà présent dans toolchain_test.go. Sous UID 1000 : vert, mutation de copyChecked détectée par l’assertion prévue, puis vert sans mutation. TestCheckCommand/full_without_toolchain_fails_closed et vérifications dépendant des espaces de noms : à valider sur un exécuteur avec isolation (Claude Code ou poste de l'humain).
+
+
+- 2026-12-02, Codex, M3P P2a : plan de six cycles préparé sur la base de `5ad3f25`, phase free. Le commit de plan attend le contrôle obligatoire. Deux échecs répétés ont été isolés : le helper de confinement ne peut pas créer ses espaces de noms, et `TestLoadToolsSubset` tente, avant son assertion, de réécrire un fichier de fixture 0500 sous un UID ordinaire. Essai ciblé du premier hors du sandbox de commandes et du second indépendamment des autres tests. Aucun changement de code ni de contrat de test. L'étape requiert une décision humaine sur la fixture et un environnement compatible. Voir HANDOFF et PROGRESS.
+
 - 2026-09-23 [session de démarrage] Poste de travail Windows sans `python3` ni dépôt git : aucun hook n'a tourné pendant cette session. Travail limité à la documentation et à une proposition de patch testée hors du dépôt. Suite du projet prévue sur le poste personnel, via GitHub.
 
 - 2026-09-23 12:31 [harnais] jalon courant : M0
@@ -2723,3 +2729,9 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 15:05 [harnais] PHASE FREE (discipline TDD suspendue) : obligation jv closed, handoff to Codex for the P2a plan
 
 - 2026-12-02 15:05 [harnais] phase : impl -> free
+
+- 2026-12-02 15:53 [harnais] phase : free -> tests
+
+- 2026-12-02 15:53 [harnais] PHASE FREE (discipline TDD suspendue) : non-root fixture and checksum mutation verified
+
+- 2026-12-02 15:53 [harnais] phase : tests -> free

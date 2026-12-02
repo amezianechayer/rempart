@@ -85,7 +85,11 @@ func TestLoadToolsSubset(t *testing.T) {
 	if _, err := LoadTools(lock, f.cache); err == nil {
 		t.Error("no tool named accepted")
 	}
-	if err := os.WriteFile(filepath.Join(f.cache, "tools", "z3", "5.4.1", "z3"), []byte("#!/bin/sh\necho evil\n"), 0o500); err != nil { //nolint:gosec // G306: a cached binary is executable by its owner.
+	p := filepath.Join(f.cache, "tools", "z3", "5.4.1", "z3")
+	if err := os.Chmod(p, 0o700); err != nil { //nolint:gosec // G302: the fake cached binary stays executable by its owner.
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho evil\n"), 0o500); err != nil { //nolint:gosec // G306: a cached binary is executable by its owner.
 		t.Fatal(err)
 	}
 	if _, err := LoadTools(lock, f.cache, "z3"); err == nil {

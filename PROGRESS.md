@@ -2,6 +2,36 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : préparation de TestLoadToolsSubset sous UID 1000
+
+- Plan en commit local `6e51f01`. `git push origin main-6cpq6q` : rc=128, HTTP 403. La vérification des droits de push de l’environnement ne confirme pas l’accès.
+- Tests en phase tests. `go test -count=1 -run '^TestLoadToolsSubset$' ./internal/validate` : rc=0 (0,061 s). Mutation isolée avec `go test -overlay`, comparaison d'empreinte désactivée dans une copie temporaire de copyChecked : rc=1, `solver_lock_test.go:96: z3 changed in the cache accepted`. Commande initiale sans overlay : rc=0 (0,049 s).
+- `go test -short ./...` avec REMPART_REQUIRE_SANDBOX absent : rc=1. Unique échec : `TestCheckCommand/full_without_toolchain_fails_closed` dans cmd/rempart. Sortie exacte :
+
+      check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING
+
+- `make -f Makefile verify-quick` standard : rc=2, build réussi, lint `0 issues.`, seul échec du test court ci-dessus. Vérification du workspace comprenant le plan et le correctif avant leurs deux commits séparés.
+- Contrôle standard relancé après le commit du plan, avant le commit du correctif : rc=2, même sous-test et même message, lint `0 issues.`.
+- `go test -short -v ./internal/verify/adapters/z3` : rc=0, six tests TestZ3Adapter* en SKIP (MissingBinary, WrongVersion, CorruptOutput, OutputTooLarge, Checksum, Nominal). Les tests du Z3 réel portent le tag integration.
+
+## 2026-12-02 : plan P2a local et diagnostic de la vérification initiale (Codex)
+
+Configuration : branche `main-6cpq6q`, HEAD `5ad3f25`, Go 1.27.4, golangci-lint 2.14.0, UID 1000. Le plan est documentaire ; aucun verdict de revue ou d'acceptation.
+
+| Commande | Résultat observé |
+|---|---|
+| `python3 .claude/bin/rempart-state show` | `jalon=- phase=free` |
+| `make -f Makefile verify-quick` | rc=2 au test court. Compilation réussie et lint : `0 issues.` |
+| `make -f Makefile opa-test` (lancé séparément) | rc=0, `PASS: 222/222`. |
+| `REMPART_REQUIRE_SANDBOX=1 make -f Makefile verify-quick` (GOMAXPROCS=2) | rc=2. Build et lint verts ; échec des paquets cmd/rempart, internal/validate, internal/validate/toolexec et internal/verify/adapters/z3. Les paquets archtest et llm/redact passent dans cette exécution. |
+| `REMPART_REQUIRE_SANDBOX=1 go test -count=1 -tags=integration -run '^TestZ3RealSat$' ./internal/verify/adapters/z3` | rc=1, 0,064 s ; `helper start refused: namespaces unavailable`. Aucune mesure du solveur. |
+| `REMPART_REQUIRE_SANDBOX=1 go test -count=1 -run '^TestCheckCommand$/^full_without_toolchain_fails_closed$' ./cmd/rempart` | rc=1, 0,208 s même hors sandbox de commandes. Obtient TOOL_ISOLATION_UNAVAILABLE, attend TOOL_MISSING. |
+| `REMPART_REQUIRE_SANDBOX=1 go test -count=1 -run '^TestLoadToolsSubset$' ./internal/validate` | rc=1, 0,027 s ; solver_lock_test.go:89, permission denied lors de la réécriture de la fixture 0500. |
+| `go test -count=1 -run '^TestDevEnvScript$/^repository$/^scripts_mode_755$' ./internal/archtest` | rc=0, 0,005 s après restitution du mode local 0755 de postgres-init.sh, que le checkout sous umask 0077 avait restreint. |
+| `go test -count=1 -run '^(TestStructuredDecodeBounded\|TestRedactReviewFindings)$' ./internal/llm/redact` | rc=0, 7,826 s pour le paquet en exécution isolée (GOMAXPROCS=2). Les deux tests avaient dépassé leurs délais lors du premier passage concurrent. |
+
+L'essai de création d'espaces de noms avec un conteneur Debian local non privilégié retourne également « Operation not permitted ». Pour la reprise, voir HANDOFF.
+
 ## 2026-12-02 : M3P P2 étape 0 et obligation (jv), passage de relais (Claude Code)
 
 - **Livré** : `smt.Obligation` scellé, seule entrée du port solveur (jr) ; deux formes du délai documentées (jx) ; tests de `obligation.smt2` (jt) ; grammaire de signature dans `scripts/iac-tools.sh` (jv).
