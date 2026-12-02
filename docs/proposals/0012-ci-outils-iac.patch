@@ -1,0 +1,57 @@
+diff --git a/.github/workflows/verify.yml b/.github/workflows/verify.yml
+index e4f9241..ab54474 100644
+--- a/.github/workflows/verify.yml
++++ b/.github/workflows/verify.yml
+@@ -36,6 +36,10 @@ jobs:
+           cache: false
+       - name: Install golangci-lint
+         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
++      - name: IaC tools (ADR 0014, proposal 0012)
++        # Downloaded and verified against scripts/iac-tools.lock.json, never cached:
++        # the integration tests of internal/validate run the real tools.
++        run: make -f Makefile iac-tools
+       - name: Docker preflight
+         run: make -f Makefile dev-preflight
+       - name: make verify
+diff --git a/internal/archtest/ci_test.go b/internal/archtest/ci_test.go
+index 2d85df5..e26a3df 100644
+--- a/internal/archtest/ci_test.go
++++ b/internal/archtest/ci_test.go
+@@ -63,6 +63,10 @@ jobs:
+           cache: false
+       - name: Install golangci-lint
+         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
++      - name: IaC tools (ADR 0014, proposal 0012)
++        # Downloaded and verified against scripts/iac-tools.lock.json, never cached:
++        # the integration tests of internal/validate run the real tools.
++        run: make -f Makefile iac-tools
+       - name: Docker preflight
+         run: make -f Makefile dev-preflight
+       - name: make verify
+@@ -179,7 +183,7 @@ func checkCIVerify(wf ciWorkflow, golangci string) (p problemList) {
+ 	want := []string{
+ 		"uses:actions/checkout", "uses:actions/setup-go",
+ 		"run:go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@" + golangci,
+-		"run:make -f Makefile dev-preflight", "run:make -f Makefile verify", "run:make -f Makefile dev-down",
++		"run:make -f Makefile iac-tools", "run:make -f Makefile dev-preflight", "run:make -f Makefile verify", "run:make -f Makefile dev-down",
+ 	}
+ 	var got []string
+ 	for i, s := range j.Steps {
+@@ -572,7 +576,7 @@ func TestParseCIWorkflowDecoding(t *testing.T) {
+ 			t.Errorf("cancel-in-progress %q", wf.Concurrency.Cancel)
+ 		}
+ 		j := wf.Jobs["verify"]
+-		if len(j.Steps) != 6 || j.Timeout != 45 || j.RunsOn != "ubuntu-24.04" {
++		if len(j.Steps) != 7 || j.Timeout != 45 || j.RunsOn != "ubuntu-24.04" {
+ 			t.Fatalf("job %+v", j)
+ 		}
+ 		// 0 and false decode into string fields as their literal text.
+@@ -581,7 +585,7 @@ func TestParseCIWorkflowDecoding(t *testing.T) {
+ 			t.Errorf("with %v %v", j.Steps[0].With, j.Steps[1].With)
+ 		}
+ 		// Untagged fields match their lowercased name.
+-		if s := j.Steps[5]; s.Name != "Stop the dev stack" || s.If != "always()" || s.Run == "" || j.Steps[0].Uses == "" {
++		if s := j.Steps[6]; s.Name != "Stop the dev stack" || s.If != "always()" || s.Run == "" || j.Steps[0].Uses == "" {
+ 			t.Errorf("untagged step fields %+v", s)
+ 		}
+ 		expectProblems(t, allCIChecks(wf, validCIWorkflow), nil)

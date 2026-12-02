@@ -46,6 +46,10 @@ type Options struct {
 	// Variables are the values of the variables of the roots, passed to the
 	// plan as TF_VAR_<name> (ADR 0014 D8: never a .tfvars of the tree).
 	Variables map[string]string
+	// Isolation is the execution port of the isolation probe of the chain,
+	// nil for the real probe. An injected probe can only refuse: toolexec
+	// probes again before every tool (ADR 0015 D1, verification 12).
+	Isolation func(context.Context) toolexec.Isolation
 }
 
 // PolicyEvaluator evaluates the iac pack on the facts of a plan.
@@ -112,8 +116,10 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 	roots := chainRoots(snap, o.Mode)
 	stages := []vdomain.StageResult{{Stage: vdomain.StageStatic, Status: statusOf(static, false)}}
 	all := slices.Clone(static)
+	var isoInfo *vdomain.IsolationInfo
 	finish := func() vdomain.Report {
 		r := withStages(all, stages)
+		r.Isolation = isoInfo
 		r.BundleSHA256 = snap.Digest()
 		r.Toolchain = tc.Info() // obligations (ir), (jb)
 		return r
@@ -124,7 +130,12 @@ func Run(ctx context.Context, tc *Toolchain, bundle fs.FS, o Options) (vdomain.R
 		}
 		return finish(), nil
 	}
-	iso := probeIsolation(ctx)
+	probe := probeIsolation
+	if o.Isolation != nil {
+		probe = o.Isolation
+	}
+	iso := probe(ctx)
+	isoInfo = &vdomain.IsolationInfo{Level: string(iso.Level), LandlockABI: iso.LandlockABI}
 	blocked := false
 	for _, root := range roots {
 		if blocked {

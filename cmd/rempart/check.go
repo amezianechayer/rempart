@@ -15,6 +15,7 @@ import (
 	vdomain "github.com/amezianechayer/rempart/internal/validate/domain"
 
 	"github.com/amezianechayer/rempart/internal/validate"
+	"github.com/amezianechayer/rempart/internal/validate/toolexec"
 	"github.com/amezianechayer/rempart/scripts"
 )
 
@@ -26,6 +27,10 @@ const (
 	checkToolTimeout = 10 * time.Minute
 	checkMaxOutput   = 32 << 20
 )
+
+// checkIsolation is the isolation probe given to the chain, nil for the real
+// one (a test injects a refusing probe, ADR 0015 verification 12).
+var checkIsolation func(context.Context) toolexec.Isolation
 
 // runCheckCommand is rempart check: the static gate alone (--static) or the whole
 // chain, on a bundle (manifest required) or an internal module (--module).
@@ -77,6 +82,7 @@ func runCheckCommand(args []string, stdout, stderr io.Writer) int {
 		r, err := validate.Run(context.Background(), tc, tree, validate.Options{
 			Mode: mode, Timeout: checkToolTimeout, MaxOutputBytes: checkMaxOutput,
 			Policy: pack, IaCContext: policy.IaCContext{RequiredTags: []string{"owner"}},
+			Isolation: checkIsolation,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, name+": check failed") // fixed text: an error may name a path of the tree

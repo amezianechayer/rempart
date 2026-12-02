@@ -62,6 +62,16 @@ type Report struct {
 	BundleSHA256 string                `json:"bundle_sha256,omitempty"`
 	Excepted     []loopsdomain.Finding `json:"excepted,omitempty"`
 	Toolchain    *ToolchainInfo        `json:"toolchain,omitempty"`
+	// Isolation is the level the probe measured before the tools (ADR 0015,
+	// verification 12); absent when no tool was due (static refusal).
+	Isolation *IsolationInfo `json:"isolation,omitempty"`
+}
+
+// IsolationInfo is the isolation of the tools of a report: "full", or empty
+// when unavailable (every tool then refused, ADR 0015 D1).
+type IsolationInfo struct {
+	Level       string `json:"level"`
+	LandlockABI int    `json:"landlock_abi"`
 }
 
 // ToolchainInfo identifies the toolchain of a report (obligations (ir) and

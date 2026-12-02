@@ -1,0 +1,7 @@
+{
+  "files": {
+    "README.md": "0c10ccaa59dbc161a7cf4fd1a5519b7cb6066c0929f35ca95832d8fc1a989466",
+    "infra/main.tf": "4badb2e0935d48d468371f6a9e38dfc133e22359f6472964772ae564bb86585a"
+  },
+  "schema_version": "1"
+}
