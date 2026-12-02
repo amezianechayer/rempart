@@ -16,8 +16,23 @@ referenced(r, addr) if {
 # the graph.
 exposed_lb_group(addr) if addr in input.context.exposed_lb_security_groups
 
+# group_attr maps a firewall rule type to the attribute that attaches it to
+# its group (its form is fixed by the static gate).
+group_attr := {
+	"aws_security_group_rule": "security_group_id",
+	"aws_vpc_security_group_ingress_rule": "security_group_id",
+	"azurerm_network_security_rule": "network_security_group_name",
+}
+
 # groups_of(r): the groups a firewall resource belongs to: itself for a
-# group, the groups it references for a rule.
+# group; for a rule, the single reference of its attachment attribute when it
+# designates a firewall of the plan (third pass of the review of M3-T03b),
+# none otherwise (an unresolved rule is never exempted).
 groups_of(r) := {r.address} if r.kind == "firewall"
 
-groups_of(r) := {a | some refs in r.refs; some a in refs} if r.kind == "firewall_rule"
+groups_of(r) := {a |
+	refs := r.refs[group_attr[r.type]]
+	count(refs) == 1
+	a := refs[0]
+	resources[a].kind == "firewall"
+} if r.kind == "firewall_rule"

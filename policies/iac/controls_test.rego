@@ -34,6 +34,19 @@ test_iac_001_ok_rule_of_lb if lib.ok("IAC-001", lib.plus(lib.res(
 	{"refs": {"security_group_id": ["aws_security_group.lb"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 443, "to_port": 443, "protocol": "tcp", "internet": true}]},
 )))
 
+# A rule belongs to a group only through its attachment attribute and only
+# when that group is a firewall of the plan (third pass of the review of
+# M3-T03b): a forged reference never exempts it.
+test_iac_001_ko_rule_lb_other_attribute if lib.ko("IAC-001", lib.plus(lib.res(
+	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
+	{"refs": {"description": ["aws_security_group.lb"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 5432, "to_port": 5432, "protocol": "tcp", "internet": true}]},
+)))
+
+test_iac_001_ko_rule_group_not_in_plan if lib.ko("IAC-001", object.union(lib.without("aws_security_group.lb"), {"resources": array.concat(lib.without("aws_security_group.lb").resources, [lib.res(
+	"aws_vpc_security_group_ingress_rule.r", "aws_vpc_security_group_ingress_rule", "firewall_rule", "aws",
+	{"refs": {"security_group_id": ["aws_security_group.lb"]}, "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 5432, "to_port": 5432, "protocol": "tcp", "internet": true}]},
+)])}))
+
 test_iac_001_ko_azure if lib.ko("IAC-001", lib.plus(lib.res(
 	"azurerm_network_security_rule.r", "azurerm_network_security_rule", "firewall_rule", "azure",
 	{"taggable": false, "tag_keys": [], "ingress": [{"cidrs": ["0.0.0.0/0"], "from_port": 3389, "to_port": 3389, "protocol": "tcp", "internet": true}]},

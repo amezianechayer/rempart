@@ -26,18 +26,27 @@ var privateRanges = []netip.Prefix{
 	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("::1/128"),
 }
 
-// mappedV4 is the space of the IPv4-mapped IPv6 addresses.
-var mappedV4 = netip.MustParsePrefix("::ffff:0.0.0.0/96")
+// embeddedV4 are the IPv6 spaces that carry IPv4 addresses in their last 32
+// bits: IPv4-mapped addresses and the NAT64 well-known prefix (third pass of
+// the review of M3-T03b).
+var embeddedV4 = []netip.Prefix{netip.MustParsePrefix("::ffff:0.0.0.0/96"), netip.MustParsePrefix("64:ff9b::/96")}
 
-// canonical reads an IPv4-mapped IPv6 prefix as the IPv4 prefix it is, and
-// an IPv6 prefix wider than the mapped space as also the whole IPv4 space.
+// canonical reads an IPv6 prefix inside an embedding space as the IPv4
+// prefix it carries, and an IPv6 prefix wider than an embedding space as also
+// the whole IPv4 space.
 func canonical(p netip.Prefix) []netip.Prefix {
 	p = p.Masked()
-	switch {
-	case p.Addr().Is4In6() && p.Bits() >= 96:
-		return []netip.Prefix{netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked()}
-	case p.Addr().Is6() && p.Bits() < 96 && p.Contains(mappedV4.Addr()):
-		return []netip.Prefix{p, netip.MustParsePrefix("0.0.0.0/0")}
+	if !p.Addr().Is6() {
+		return []netip.Prefix{p}
+	}
+	for _, e := range embeddedV4 {
+		switch {
+		case p.Bits() >= 96 && e.Contains(p.Addr()):
+			a := p.Addr().As16()
+			return []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte(a[12:])), p.Bits()-96).Masked()}
+		case p.Bits() < 96 && p.Contains(e.Addr()):
+			return []netip.Prefix{p, netip.MustParsePrefix("0.0.0.0/0")}
+		}
 	}
 	return []netip.Prefix{p}
 }
@@ -104,17 +113,24 @@ func reachesInternet(ps []netip.Prefix) bool {
 // conditional): judged together, the least safe reading.
 const unresolvedGroup = "\x00unresolved"
 
-// groupOf is the group a firewall resource belongs to: itself for a group,
-// the group its semantic attribute references for a rule, the unresolved
-// group for a rule whose group is not resolved, itself otherwise.
-func groupOf(r IaCResource) string {
+// ruleGroupAttr is, per firewall rule type, the attribute that attaches the
+// rule to its group (its form is fixed by the static gate).
+var ruleGroupAttr = map[string]string{
+	"aws_security_group_rule":             "security_group_id",
+	"aws_vpc_security_group_ingress_rule": "security_group_id",
+	"azurerm_network_security_rule":       "network_security_group_name",
+}
+
+// groupOf is the group a firewall resource belongs to: itself for a group;
+// for a rule, the single reference of its attachment attribute when it
+// designates a firewall of the plan (third pass of the review of M3-T03b),
+// the unresolved group otherwise.
+func groupOf(r IaCResource, firewalls map[string]bool) string {
 	if r.Kind != "firewall_rule" {
 		return r.Address
 	}
-	for _, attr := range []string{"security_group_id", "network_security_group_name", "network_security_group_id"} {
-		if refs := r.Refs[attr]; len(refs) == 1 {
-			return refs[0]
-		}
+	if refs := r.Refs[ruleGroupAttr[r.Type]]; len(refs) == 1 && firewalls[refs[0]] {
+		return refs[0]
 	}
 	return unresolvedGroup
 }
@@ -123,9 +139,15 @@ func groupOf(r IaCResource) string {
 // the union of the public sources of its rules reaches the threshold, every
 // ingress rule of that group (the group is open to the whole Internet).
 func markInternet(rs []IaCResource) {
+	firewalls := map[string]bool{}
+	for _, r := range rs {
+		if r.Kind == "firewall" {
+			firewalls[r.Address] = true
+		}
+	}
 	groups := map[string][]netip.Prefix{}
 	for i := range rs {
-		g := groupOf(rs[i])
+		g := groupOf(rs[i], firewalls)
 		for j := range rs[i].Ingress {
 			rs[i].Ingress[j].Internet = false
 			for _, c := range rs[i].Ingress[j].CIDRs {
@@ -142,15 +164,23 @@ func markInternet(rs []IaCResource) {
 		}
 	}
 	open := map[string]bool{}
+	var residual []netip.Prefix
 	for g, ps := range groups {
-		open[g] = reachesInternet(ps)
-	}
-	for i := range rs {
-		if !open[groupOf(rs[i])] {
-			continue
+		if open[g] = reachesInternet(ps); !open[g] {
+			residual = append(residual, ps...)
 		}
+	}
+	// Residual reserve (third pass of the review of M3-T03b): groups each
+	// under the threshold whose public sources reach it together (decoy
+	// groups, groups combined on one interface) expose the plan as a whole:
+	// every ingress rule of the plan is marked, the least safe reading.
+	reserve := reachesInternet(residual)
+	for i := range rs {
+		g := groupOf(rs[i], firewalls)
 		for j := range rs[i].Ingress {
-			rs[i].Ingress[j].Internet = true
+			if open[g] || reserve {
+				rs[i].Ingress[j].Internet = true
+			}
 		}
 	}
 }
@@ -158,10 +188,9 @@ func markInternet(rs []IaCResource) {
 // internetConsistent reports whether the fact internet of rs is the one
 // computed from their sources (a forged input is refused by Check).
 func internetConsistent(rs []IaCResource) bool {
-	cp := make([]IaCResource, len(rs))
-	for i, r := range rs {
-		cp[i] = r
-		cp[i].Ingress = slices.Clone(r.Ingress)
+	cp := slices.Clone(rs)
+	for i := range cp {
+		cp[i].Ingress = slices.Clone(rs[i].Ingress)
 	}
 	markInternet(cp)
 	for i := range rs {

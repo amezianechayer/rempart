@@ -564,6 +564,47 @@ func offlineVariable(b *hclsyntax.Block) bool {
 	return ok && lit.Val.Type() == cty.Bool && lit.Val.IsKnown() && lit.Val.False()
 }
 
+// ruleGroups names, per firewall rule type, the attribute that attaches the
+// rule to its group, and the type and attribute of the group it reads.
+var ruleGroups = map[string]struct{ attr, groupType, groupAttr string }{
+	"aws_security_group_rule":             {"security_group_id", "aws_security_group", "id"},
+	"aws_vpc_security_group_ingress_rule": {"security_group_id", "aws_security_group", "id"},
+	"azurerm_network_security_rule":       {"network_security_group_name", "azurerm_network_security_group", "name"},
+}
+
+// checkRuleGroup applies the fix of the high finding of the third pass of
+// the review of M3-T03b: the attachment of a rule is a bare reference to a
+// group of the right type, a variable or a literal, so that the group the
+// pack reads in the plan is the group the rule is applied to.
+func (g *gate) checkRuleGroup(e entry, b *hclsyntax.Block, address string) {
+	rg, ok := ruleGroups[b.Labels[0]]
+	if !ok {
+		return
+	}
+	a, ok := b.Body.Attributes[rg.attr]
+	if !ok {
+		return
+	}
+	if t, ok := a.Expr.(*hclsyntax.ScopeTraversalExpr); ok {
+		tr := t.Traversal
+		switch {
+		case len(tr) == 2 && tr.RootName() == "var":
+			if _, ok := tr[1].(hcl.TraverseAttr); ok {
+				return
+			}
+		case len(tr) == 3 && tr.RootName() == rg.groupType:
+			_, okName := tr[1].(hcl.TraverseAttr)
+			if last, ok := tr[2].(hcl.TraverseAttr); okName && ok && last.Name == rg.groupAttr {
+				return
+			}
+		}
+	}
+	if _, err := literalString(a); err == nil {
+		return
+	}
+	g.add(CodeStaticAttribute, e.path, a.SrcRange.Start.Line, address, "attachment of a rule to its group outside a bare reference, a variable or a literal")
+}
+
 // checkFunctions refuses every call of a function outside the closed list,
 // provider functions included.
 func (g *gate) checkFunctions(file string, body *hclsyntax.Body) {
@@ -595,6 +636,9 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 		}
 		if len(b.Labels) > 0 && b.Labels[0] == "helm_release" {
 			g.checkHelmRelease(e, b, address)
+		}
+		if len(b.Labels) > 0 {
+			g.checkRuleGroup(e, b, address)
 		}
 		for _, nb := range b.Body.Blocks {
 			name := nb.Type
