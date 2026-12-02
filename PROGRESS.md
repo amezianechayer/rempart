@@ -2,6 +2,20 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2 étape 0 et obligation (jv), passage de relais (Claude Code)
+
+- **Livré** : `smt.Obligation` scellé, seule entrée du port solveur (jr) ; deux formes du délai documentées (jx) ; tests de `obligation.smt2` (jt) ; grammaire de signature dans `scripts/iac-tools.sh` (jv).
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `make -f Makefile verify-quick` | rc=0 |
+  | `REMPART_REQUIRE_SANDBOX=1 go test ./internal/verify/...` | ok |
+  | `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration ./internal/verify/adapters/z3/ -run TestZ3Real` | ok |
+  | `go test ./internal/archtest/ -run TestIaCTools` | ok |
+  | `bash scripts/iac-tools.sh verify` | rc=0 |
+- **Suite** : plan de P2a à écrire (voir `HANDOFF.md`, point 3).
+
 ## 2026-12-02 : M3P P1 close, étapes 2 à 4, revue et acceptation (Claude Code)
 
 - **Livré** : `internal/verify/smt` (script déterministe, lecture stricte) ; adaptateur `internal/verify/adapters/z3` ; tests du vrai Z3 ; règles `trust-core-no-llm`, `verify-no-cloud`, `verify-adapters`.

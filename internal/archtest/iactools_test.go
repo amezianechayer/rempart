@@ -988,3 +988,54 @@ func TestIaCToolsScriptWheels(t *testing.T) {
 		}
 	})
 }
+
+// TestIaCToolsScriptSignatureGrammar proves obligation (jv): the reader of
+// scripts/iac-tools.sh applies the signature grammar of the Go reader
+// (signatureOK): gpg with a key only, cosign-keyless with an identity and the
+// GitHub issuer only, none for z3 only with a note naming MIT. A refused
+// signature stops the script before any write, with its own reason.
+func TestIaCToolsScriptSignatureGrammar(t *testing.T) {
+	tool := func(name string, sig map[string]any) map[string]any {
+		return map[string]any{
+			"name": name, "kind": "tool", "version": "1.13.2", "published": "2026-10-21",
+			"url":     "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_linux_amd64.zip",
+			"archive": "zip", "tag": "v1.13.2", "member": "tofu", "binary": "tofu", "signature": sig,
+			"sha256": strings.Repeat("a", 64), "binary_sha256": strings.Repeat("b", 64),
+		}
+	}
+	sig := func(kind, key, identity, issuer, note string) map[string]any {
+		return map[string]any{"kind": kind, "key": key, "identity": identity, "issuer": issuer, "checked": "2026-11-26", "note": note}
+	}
+	key := strings.Repeat("A", 40)
+	gh := "https://token.actions.githubusercontent.com"
+	cases := []struct {
+		name    string
+		sig     map[string]any
+		refused bool
+	}{
+		{"gpg_ok", sig("gpg", key, "", "", ""), false},
+		{"gpg_without_key", sig("gpg", "", "", "", ""), true},
+		{"gpg_with_identity", sig("gpg", key, "x", "", ""), true},
+		{"cosign_ok", sig("cosign-keyless", "", "https://github.com/opentofu/opentofu/.github/workflows/release.yml@refs/tags/v1.13.2", gh, ""), false},
+		{"cosign_other_issuer", sig("cosign-keyless", "", "x", "https://evil.example", ""), true},
+		{"cosign_with_key", sig("cosign-keyless", key, "x", gh, ""), true},
+		{"none_outside_z3", sig("none", "", "", "", "MIT"), true},
+		{"unknown_kind", sig("pgp", key, "", "", ""), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			lock := map[string]any{
+				"lock_version": 3, "date": "2026-11-26", "min_age_days": 14, "platform": "linux_amd64",
+				"hosts": iacHosts(), "tools": []any{tool("tofu", c.sig)}, "providers": []any{}, "checkov": iacCheckov(),
+			}
+			res, _, _ := iacScriptRun(t, lock, nil, "install")
+			got := strings.Contains(res.stderr, "signature")
+			if got != c.refused {
+				t.Errorf("signature refused = %v, want %v\nexit %d\nstderr: %s", got, c.refused, res.code, res.stderr)
+			}
+			if c.refused && res.code != 2 {
+				t.Errorf("exit %d, want 2 (lock refused before any write)", res.code)
+			}
+		})
+	}
+}

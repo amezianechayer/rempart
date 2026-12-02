@@ -102,6 +102,22 @@ MAX_GLIBC = 28
 TOOL_KEYS = {"archive", "binary", "binary_sha256", "kind", "member", "name", "published", "sha256", "signature", "tag", "url", "version"}
 PROVIDER_KEYS = {"h1", "published", "sha256", "signature", "source", "url", "version"}
 
+SIG_KEYS = {"checked", "identity", "issuer", "key", "kind", "note"}
+UNSIGNED_TOOLS = {"z3"}
+
+def signature_ok(sig, name):
+    # Same grammar as signatureOK in internal/validate (obligation (jv)).
+    if not isinstance(sig, dict) or set(sig) != SIG_KEYS or not all(isinstance(v, str) for v in sig.values()):
+        return False
+    kind, key, ident, issuer = sig["kind"], sig["key"], sig["identity"], sig["issuer"]
+    if kind == "gpg":
+        return key != "" and ident == "" and issuer == ""
+    if kind == "cosign-keyless":
+        return key == "" and ident != "" and issuer == "https://token.actions.githubusercontent.com"
+    if kind == "none":
+        return name in UNSIGNED_TOOLS and key == "" and ident == "" and issuer == "" and "MIT" in sig["note"]
+    return False
+
 def refuse(what):
     fail("verrou refusé (%s) ; aucune action." % what, 2)
 
@@ -165,7 +181,7 @@ def check_lock(lock):
             refuse("somme d'outil")
         if t["archive"] not in ("zip", "tar.gz") or not full(NAME, t["binary"]):
             refuse("archive ou binaire d'outil")
-        if not isinstance(t["signature"], dict):
+        if not signature_ok(t["signature"], name):
             refuse("signature d'outil")
     seen = set()
     for p in lock["providers"]:

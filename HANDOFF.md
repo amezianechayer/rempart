@@ -40,7 +40,18 @@ Baseline : `make verify` rc=2, à cause de la seule régression de la suite d'ev
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
 2. **M3P P1 `smt-toolchain` : close le 2026-12-02** (revue PASS, acceptation PASS). Obligations (jr) à (jy) dans `docs/STATUS.md` : (jr), (jt), (jv), (jw), (jx), (jy) se traitent dans P2, (jr) en premier (type scellé `smt.Obligation` avant `Compile`).
-3. **En cours : P2 `formal-model`** ; étape 0 faite ((jr), (jx), (jt) closes) ; suite : P2a (faits typés `internal/plan`, invariants, abaissement, concordance réseau, scénarios 1, 2, 14), puis P2b. Restent dans P2 : (jv), (jw), (jy). Tâche initiale : (ADR 0017, section P2 ; garde de taille P2a/P2b). Puis P3 à P7, une tâche à la fois, chacune close par une revue et une acceptation indépendantes (sous Codex : voir `AGENTS.md`, section « Revues indépendantes »).
+3. **En cours : P2 `formal-model`** (ADR 0017, section P2, « Garde de taille » : P2a puis P2b).
+   - **Fait** : étape 0, obligations (jr) (type scellé `smt.Obligation`, seule entrée de `Solver.Check`), (jx), (jt), (jv) closes.
+   - **Prochaine action (Codex)** : écrire le plan `docs/plans/M3P-P2a-formal-model.md` (aucun code), en au plus 6 cycles tests puis impl, chacun avec fichiers, signatures Go exactes, tests et critère de fin par commande. Il doit trancher :
+     1. le contenu minimal de `plan.Facts` et `plan.Transition` pour le réseau (lignes N1 à N4 de D4) ; ce qui est différé à P2b (IAM, `trust_closed`) ;
+     2. le déplacement des accesseurs de `internal/policy/iac.go` vers `internal/plan` (exportés), sans changer les sorties : tous les tests de `internal/policy` et `make -f Makefile opa-test` (222 cas) restent verts ; extracteur `aws_db_instance` ;
+     3. les opérateurs SMT à ajouter à la liste fermée de `smt.Script` (`=>`, `ite`, `push`/`pop`, etc.) et l'obligation (jw) (préfixes d'identifiants générés `n<k>`, `a<k>`, `r<k>`) ;
+     4. l'encodage SMT de `reach` (direct, transitif borné à `reach.DefaultLimits.MaxDepth`) et `TestSMTAgreesWithReach` sur un corpus déplacé en `internal/graph/reach/testdata/models/*.json`, relu par les tests de `reach` eux-mêmes, **sans modifier** `compute.go`, `model.go`, `subset.go`, `fromgraph.go` (critère 5 de P2) ;
+     5. `schemas/invariants/v1.json` (critère 6), `verify.LoadInvariants`, `FuzzLoadInvariants`, empreinte d'ensemble, cibles collantes ;
+     6. statuts et `TestStatusMapping` (les deux formes de délai de (jx) donnent `TIMEOUT`) ;
+     7. l'obligation (jy) (test `verify-no-cloud` fondé sur `go list -deps`, décision sur le paquet `net`).
+   - Puis exécuter P2a (scénarios 1, 2, 14), revue et acceptation (sous Codex : « revue à faire », voir `AGENTS.md`), puis P2b (IAM, confiance, scénarios 3, 4, 5, 13, mutations).
+   - Phase du harnais à la remise : `free`.
 
 ## Travaux suspendus (ne pas reprendre avant la fin de M3P)
 
