@@ -2,6 +2,18 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 2 (Claude Code)
+
+- **Livré** : `schemas/invariants/v1.json`, `verify.LoadInvariants`, empreintes d'invariant et d'ensemble, cibles collantes.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/verify/ -count=1 -v` | 4 PASS (26 sous-cas de refus) |
+  | `go test ./internal/verify/ -run '^$' -fuzz '^FuzzLoadInvariants$' -fuzztime 60s` | PASS, rc=0 |
+  | critère 6 de P2 (jq sur le schéma) | `true` |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 1b (Claude Code)
 
 - **Livré** : `plan.Transition`, faits réseau typés, table de classement, `policy.IaCTypes()`.

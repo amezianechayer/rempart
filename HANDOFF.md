@@ -11,7 +11,8 @@
 - Plan et correctif publiés (`6e51f01`, `57a8e16`), relus par Claude Code : conformes.
 - **Cycle 1a fait** (Claude Code) : `before`, `prior_state`, `DecodeState`, contrôle de cohérence, accesseurs exportés dans `internal/plan`, extracteur `aws_db_instance`. Détail et preuves dans `docs/STATUS.md`.
 - **Cycle 1b fait** (Claude Code) : `plan.Transition`, faits réseau typés à cinq statuts avec provenance, table de classement `TypeClassOf`, `policy.IaCTypes()`. Détail, hypothèse sur les références de configuration et écart au plan (pas de `Facts` par ressource) dans `docs/STATUS.md`.
-- **Prochaine action : cycle 2** du plan (`schemas/invariants/v1.json`, `verify.LoadInvariants`, empreinte d'ensemble, cibles collantes ; tests `TestLoadInvariantsStrict`, `TestInvariantSetHashStable`, `TestTargetsSticky`, `FuzzLoadInvariants`). La sélection par étiquette lit `ResourceFacts.Tags` (clé et valeur en grammaire fermée).
+- **Cycle 2 fait** (Claude Code) : schéma des invariants, `verify.LoadInvariants`, empreintes, cibles collantes, fuzz. Forme canonique provisoire à remplacer par celle de P3 (voir STATUS).
+- **Prochaine action : cycle 3** du plan (abaissement réseau `verify.LowerNetwork(s plan.Snapshot) (Network, error)` et `Network.Concrete() reach.Model`, lignes N1 à N4 de D4 ; tests `TestLoweringTableClosed`, `TestLoweringMonotone`, `TestIaCInternetImpliesFormalSource`). Les faits utiles sont dans `plan.NetworkFacts` (cycle 1b). Table effective : association explicite, sinon `aws_main_route_table_association`, sinon `aws_default_route_table` du VPC, sinon table de `main_route_table_id` ; non résolue : atome libre.
 
 ## Contexte et découpage de la tâche
 

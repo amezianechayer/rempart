@@ -13,7 +13,7 @@ import (
 
 // FS holds the schemas, read-only, compiled into the binary.
 //
-//go:embed intent/v1.json intent/draft-v1.json graph/v1.json policy/design-input-v1.json policy/iac-input-v1.json threat/v1.json
+//go:embed intent/v1.json intent/draft-v1.json graph/v1.json policy/design-input-v1.json policy/iac-input-v1.json threat/v1.json invariants/v1.json
 var FS embed.FS
 
 // Paths of the schemas inside FS.
@@ -30,6 +30,8 @@ const (
 	// (ADR 0010 D11), two fragments of one file.
 	ThreatModel = "threat/v1.json#/$defs/model"
 	ThreatDelta = "threat/v1.json#/$defs/delta"
+	// Invariants are the security invariants of a tenant (ADR 0017 D6).
+	Invariants = "invariants/v1.json"
 )
 
 // ErrUnknownSchema: the path is not one of the embedded schemas.
@@ -53,6 +55,7 @@ var compiled = map[string]func() (*jsonschema.Schema, error){
 	PolicyIaCInput:    sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(PolicyIaCInput) }),
 	ThreatModel:       sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(ThreatModel) }),
 	ThreatDelta:       sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(ThreatDelta) }),
+	Invariants:        sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(Invariants) }),
 }
 
 // Compile compiles an embedded schema (Draft 2020-12, loader that denies any
