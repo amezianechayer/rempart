@@ -1,0 +1,68 @@
+{
+  "name": "deny_any_dst",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 22,
+        "to": 22
+      },
+      "Sources": null
+    },
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "c",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 22,
+        "to": 22
+      },
+      "Sources": null
+    },
+    {
+      "Action": "allow",
+      "Src": "b",
+      "Dst": "c",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 22,
+        "to": 22
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "a",
+      "Dst": "*",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 1,
+        "to": 65535
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "b",
+      "dst": "c",
+      "proto": "tcp",
+      "ports": [
+        {
+          "from": 22,
+          "to": 22
+        }
+      ],
+      "world": false
+    }
+  ]
+}

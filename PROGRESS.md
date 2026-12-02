@@ -2,6 +2,18 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-02 : M3P P2a cycle 5a (Claude Code)
+
+- **Livré** : corpus de `reach` en JSON, encodage SMT de `reach`.
+- **Tests** :
+
+  | Commande | Résultat |
+  |---|---|
+  | `go test ./internal/graph/reach/ -count=1` | ok (11 sous-cas de `TestReachDenyOverridesAllow`) |
+  | critère 5 de P2 (`git diff --quiet 387fcc8 -- ...`) | rc=0 |
+  | `go test ./internal/verify/ -count=1` | ok |
+  | `make -f Makefile verify-quick` | rc=0 |
+
 ## 2026-12-02 : M3P P2a cycle 4 (Claude Code)
 
 - **Livré** : portées SMT, vecteurs de 128 bits, noms réservés (jw), valeurs par `check-sat`, contrôle des dépendances par `go list -deps` (jy).

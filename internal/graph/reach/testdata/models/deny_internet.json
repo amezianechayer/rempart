@@ -1,0 +1,56 @@
+{
+  "name": "deny_internet",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "internet",
+      "Dst": "a",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 80,
+        "to": 443
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "internet",
+      "Dst": "a",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 81,
+        "to": 442
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "internet",
+      "dst": "a",
+      "proto": "tcp",
+      "ports": [
+        {
+          "from": 80,
+          "to": 80
+        },
+        {
+          "from": 443,
+          "to": 443
+        }
+      ],
+      "world": true
+    }
+  ],
+  "paths": [
+    [
+      "internet",
+      "a"
+    ]
+  ]
+}

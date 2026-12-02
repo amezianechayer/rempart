@@ -1,0 +1,34 @@
+{
+  "name": "deny_any_src_covers_internet",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "internet",
+      "Dst": "a",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 443,
+        "to": 443
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "*",
+      "Dst": "a",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 443,
+        "to": 443
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [],
+  "paths": []
+}

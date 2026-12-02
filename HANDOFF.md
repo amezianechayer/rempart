@@ -15,7 +15,8 @@
 - **Cycle 3a fait** (Claude Code) : `verify.LowerNetwork`, `Network.Concrete`, `Network.Under`, couverture, plages privées partagées dans `internal/plan`. Détail et limites dans `docs/STATUS.md`.
 - **Cycle 3b fait** (Claude Code) : `TestLoweringMonotone`, `TestIaCInternetImpliesFormalSource`.
 - **Cycle 4 fait** (Claude Code) : portées SMT, `BV128`, noms réservés (jw), `Obligation.WithValues`, valeurs par `check-sat` dans l'adaptateur, (jy). Obligations de P1 restantes dans P2 : aucune (seules (js) avant M4 et (ju) avant D2 restent ouvertes).
-- **Prochaine action : cycle 5** du plan : encodage SMT de `reach` (`verify.Compile`, `encodeNetwork`), identifiants `n<k>`, `a<k>`, `r<k>` attribués après tri ; corpus de `reach` déplacé en `internal/graph/reach/testdata/models/*.json`, relu par les tests de `reach` eux-mêmes sans toucher `compute.go`, `model.go`, `subset.go`, `fromgraph.go` (critère 5 : `git diff --quiet 387fcc8 -- ...`) ; `TestEncodeDeterministic`, `TestObligationHasNoPlanText`, `TestSMTAgreesWithReach` (intégration, isolation exigée).
+- **Cycle 5a fait** (Claude Code) : corpus de `reach` en JSON, `encodeNetwork` (voir STATUS).
+- **Prochaine action : cycle 5b** : `TestSMTAgreesWithReach` (intégration, isolation exigée, vrai Z3) sur les modèles de `internal/graph/reach/testdata/models`, `FromGraph` des graphes de référence et de `internal/design/testdata`, et 200 tirages d'un générateur recopié de l'oracle de `reach` : pour chaque nœud, exposition directe SMT ⇔ saut `internet` vers le nœud dans `reach.Compute`, transitive ⇔ nœud dans `FromInternet` ; `ErrGraphTooLarge` ⇔ contrôle de borne `sat`. Puis `verify.Compile`.
 
 ## Contexte et découpage de la tâche
 

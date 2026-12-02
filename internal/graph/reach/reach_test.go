@@ -1,10 +1,13 @@
 package reach_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -141,105 +144,75 @@ func mustJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
+// FixedModel is one fixed case of D1, in testdata/models: also the corpus
+// of TestSMTAgreesWithReach in internal/verify (ADR 0017 D4), one set read
+// by both.
+type FixedModel struct {
+	Name  string       `json:"name"`
+	Nodes []string     `json:"nodes"`
+	Rules []reach.Rule `json:"rules"`
+	Hops  []reach.Hop  `json:"hops"`
+	Paths [][]string   `json:"paths"`
+}
+
+// loadModels reads every model of testdata/models, sorted by file name.
+func loadModels(t *testing.T) []FixedModel {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("testdata", "models", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []FixedModel
+	for _, f := range files {
+		raw, err := os.ReadFile(f) //nolint:gosec // G304: a fixed file of testdata.
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var m FixedModel
+		if err := dec.Decode(&m); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if m.Hops == nil {
+			m.Hops = []reach.Hop{}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // TestReachDenyOverridesAllow pins the semantics of D1 on fixed cases: no
 // order between rules, deny always wins, * matches every node and internet,
 // a deny of part of a range splits it, adjacent ranges merge.
 func TestReachDenyOverridesAllow(t *testing.T) {
 	nodes := []string{"a", "b", "c"}
-	world := func(dst string, proto reach.Proto, ports ...uint16) reach.Hop {
-		h := hop(reach.Internet, dst, proto, ports...)
-		h.World = true
-		return h
-	}
-	cases := []struct {
-		name  string
-		rules []reach.Rule
-		hops  []reach.Hop
-		paths [][]string
-	}{
-		{
-			"deny_after_allow",
-			[]reach.Rule{allow("a", "b", reach.TCP, 1, 100), deny("a", "b", reach.TCP, 50, 60)},
-			[]reach.Hop{hop("a", "b", reach.TCP, 1, 49, 61, 100)},
-			nil,
-		},
-		{
-			"deny_before_allow",
-			[]reach.Rule{deny("a", "b", reach.TCP, 50, 60), allow("a", "b", reach.TCP, 1, 100)},
-			[]reach.Hop{hop("a", "b", reach.TCP, 1, 49, 61, 100)},
-			nil,
-		},
-		{
-			"deny_whole_range",
-			[]reach.Rule{allow("a", "b", reach.TCP, 80, 80), deny("a", "b", reach.TCP, 1, 65535)},
-			[]reach.Hop{},
-			nil,
-		},
-		{
-			"deny_other_proto",
-			[]reach.Rule{allow("a", "b", reach.TCP, 80, 80), deny("a", "b", reach.UDP, 1, 65535)},
-			[]reach.Hop{hop("a", "b", reach.TCP, 80, 80)},
-			nil,
-		},
-		{
-			"deny_any_src",
-			[]reach.Rule{allow("a", "b", reach.TCP, 80, 80), allow("c", "b", reach.UDP, 53, 53), deny(reach.Any, "b", reach.TCP, 1, 65535)},
-			[]reach.Hop{hop("c", "b", reach.UDP, 53, 53)},
-			nil,
-		},
-		{
-			"deny_any_dst",
-			[]reach.Rule{allow("a", "b", reach.TCP, 22, 22), allow("a", "c", reach.TCP, 22, 22), allow("b", "c", reach.TCP, 22, 22), deny("a", reach.Any, reach.TCP, 1, 65535)},
-			[]reach.Hop{hop("b", "c", reach.TCP, 22, 22)},
-			nil,
-		},
-		{
-			"deny_any_src_covers_internet",
-			[]reach.Rule{allow(reach.Internet, "a", reach.TCP, 443, 443), deny(reach.Any, "a", reach.TCP, 443, 443)},
-			[]reach.Hop{},
-			[][]string{},
-		},
-		{
-			"deny_internet",
-			[]reach.Rule{allow(reach.Internet, "a", reach.TCP, 80, 443), deny(reach.Internet, "a", reach.TCP, 81, 442)},
-			[]reach.Hop{world("a", reach.TCP, 80, 80, 443, 443)},
-			[][]string{{reach.Internet, "a"}},
-		},
-		{
-			"denied_step_cuts_path",
-			[]reach.Rule{allow(reach.Internet, "a", reach.TCP, 443, 443), allow("a", "b", reach.TCP, 5432, 5432), deny("a", "b", reach.TCP, 5432, 5432)},
-			[]reach.Hop{world("a", reach.TCP, 443, 443)},
-			[][]string{{reach.Internet, "a"}},
-		},
-		{
-			"adjacent_and_overlapping_merge",
-			[]reach.Rule{allow("a", "b", reach.TCP, 1, 10), allow("a", "b", reach.TCP, 11, 20), allow("a", "b", reach.TCP, 15, 30)},
-			[]reach.Hop{hop("a", "b", reach.TCP, 1, 30)},
-			nil,
-		},
+	cases := loadModels(t)
+	if len(cases) < 10 {
+		t.Fatalf("%d fixed models, want at least 10", len(cases))
 	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r, err := reach.Compute(reach.Model{Nodes: nodes, Rules: c.rules}, reach.DefaultLimits)
+		t.Run(c.Name, func(t *testing.T) {
+			r, err := reach.Compute(reach.Model{Nodes: c.Nodes, Rules: c.Rules}, reach.DefaultLimits)
 			if err != nil {
 				t.Fatalf("Compute: %v", err)
 			}
 			checkCanonical(t, r)
-			if got, want := mustJSON(t, r.Hops), mustJSON(t, c.hops); got != want {
+			if got, want := mustJSON(t, r.Hops), mustJSON(t, c.Hops); got != want {
 				t.Fatalf("hops %s, want %s", got, want)
 			}
-			if c.paths != nil {
+			if c.Paths != nil {
 				var got [][]string
 				for _, p := range r.FromInternet {
 					got = append(got, p.Nodes)
 				}
-				if mustJSON(t, got) != mustJSON(t, c.paths) && (len(got) != 0 || len(c.paths) != 0) {
-					t.Fatalf("paths %v, want %v", got, c.paths)
+				if mustJSON(t, got) != mustJSON(t, c.Paths) && (len(got) != 0 || len(c.Paths) != 0) {
+					t.Fatalf("paths %v, want %v", got, c.Paths)
 				}
 			}
-			rev := slices.Clone(c.rules)
+			rev := slices.Clone(c.Rules)
 			slices.Reverse(rev)
-			r2, err := reach.Compute(reach.Model{Nodes: nodes, Rules: rev}, reach.DefaultLimits)
+			r2, err := reach.Compute(reach.Model{Nodes: c.Nodes, Rules: rev}, reach.DefaultLimits)
 			if err != nil || mustJSON(t, r2) != mustJSON(t, r) {
 				t.Fatalf("reversed rules give %s, %v; want %s", mustJSON(t, r2), err, mustJSON(t, r))
 			}

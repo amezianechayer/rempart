@@ -1,0 +1,50 @@
+{
+  "name": "deny_after_allow",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 1,
+        "to": 100
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 50,
+        "to": 60
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "a",
+      "dst": "b",
+      "proto": "tcp",
+      "ports": [
+        {
+          "from": 1,
+          "to": 49
+        },
+        {
+          "from": 61,
+          "to": 100
+        }
+      ],
+      "world": false
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "name": "denied_step_cuts_path",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "internet",
+      "Dst": "a",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 443,
+        "to": 443
+      },
+      "Sources": null
+    },
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 5432,
+        "to": 5432
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 5432,
+        "to": 5432
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "internet",
+      "dst": "a",
+      "proto": "tcp",
+      "ports": [
+        {
+          "from": 443,
+          "to": 443
+        }
+      ],
+      "world": true
+    }
+  ],
+  "paths": [
+    [
+      "internet",
+      "a"
+    ]
+  ]
+}

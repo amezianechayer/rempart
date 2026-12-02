@@ -1,0 +1,57 @@
+{
+  "name": "deny_any_src",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 80,
+        "to": 80
+      },
+      "Sources": null
+    },
+    {
+      "Action": "allow",
+      "Src": "c",
+      "Dst": "b",
+      "Proto": "udp",
+      "Ports": {
+        "from": 53,
+        "to": 53
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "*",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 1,
+        "to": 65535
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "c",
+      "dst": "b",
+      "proto": "udp",
+      "ports": [
+        {
+          "from": 53,
+          "to": 53
+        }
+      ],
+      "world": false
+    }
+  ]
+}

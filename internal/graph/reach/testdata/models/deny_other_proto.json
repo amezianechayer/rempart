@@ -1,0 +1,46 @@
+{
+  "name": "deny_other_proto",
+  "nodes": [
+    "a",
+    "b",
+    "c"
+  ],
+  "rules": [
+    {
+      "Action": "allow",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "tcp",
+      "Ports": {
+        "from": 80,
+        "to": 80
+      },
+      "Sources": null
+    },
+    {
+      "Action": "deny",
+      "Src": "a",
+      "Dst": "b",
+      "Proto": "udp",
+      "Ports": {
+        "from": 1,
+        "to": 65535
+      },
+      "Sources": null
+    }
+  ],
+  "hops": [
+    {
+      "src": "a",
+      "dst": "b",
+      "proto": "tcp",
+      "ports": [
+        {
+          "from": 80,
+          "to": 80
+        }
+      ],
+      "world": false
+    }
+  ]
+}
