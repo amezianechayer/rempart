@@ -2,6 +2,11 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P3a, canonisation, schéma RPA, émission et vérification (Claude Code)
+
+- Cycles 1 à 3 en tests puis impl. `go test ./internal/evidence/... ./internal/verify/ -count=1` rc=0 ; `golangci-lint run ./internal/evidence/... ./internal/secrets/... ./internal/verify/...` `0 issues.` ; `make -f Makefile verify-quick` rc=0 après chaque cycle.
+- Critères de P3 : C1 `14`, C4 `true`, C7 `0`. C2, C3, C5, C6 relèvent de P3b.
+
 ## 2026-12-03 : P2 close, revues de P2b (Claude Code)
 
 - Vérification de P2b avec isolation : `REMPART_REQUIRE_SANDBOX=1 go test -p 1 -tags=integration ./internal/verify/... -count=1` rc=0 ; critères P2 : C1 14, C2 12, C3 rc=0, C4 rc=0 (`opa-test` 226/226), C5 rc=0, C6 true, C7 0, C8 rc=0.
