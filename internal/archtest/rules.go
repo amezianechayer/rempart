@@ -354,3 +354,19 @@ func validRule(r Rule) bool {
 	}
 	return true
 }
+
+// linksSignerAndLLM checks the signer-no-llm rule on the transitive dependency
+// list of one binary. Envelope encryption uses the parent OpenBao package.
+func linksSignerAndLLM(module string, deps []string) bool {
+	signing := module + "/internal/secrets/adapters/openbao/signing/..."
+	llm := module + "/internal/llm/..."
+	var hasSigning, hasLLM bool
+	for _, dep := range deps {
+		hasSigning = hasSigning || Match(signing, dep)
+		hasLLM = hasLLM || Match(llm, dep)
+		if hasSigning && hasLLM {
+			return true
+		}
+	}
+	return false
+}

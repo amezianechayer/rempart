@@ -2,6 +2,10 @@
 
 > Tenu à jour par l'agent à chaque fin de tâche et par le harnais. Un BLOCAGE reste affiché au démarrage de session tant qu'il n'est pas marqué « RÉSOLU ».
 
+## P3b en cours, 2026-12-03
+
+- Cycle C5/C6 sous Codex : règle transitive `signer-no-llm` sur chaque commande, cinq contrôles synthétiques et documentation de la base de confiance D12. C5 : 1 ; C6 : 3. C8 : unique échec de la suite courte dû à l'isolation, à valider sur un exécuteur avec isolation (sortie dans PROGRESS). Validation humaine reçue pour aligner la fixture RPA et exiger le même UUID à l'émission et à la vérification.
+
 ## Jalon courant
 M3 (démarré le 2026-11-25 ; découpage `docs/plans/M3-overview.md` **validé** par l'humain le 2026-11-25, « validé, suis tes recommandations, commence T01 » : 9 tâches, recommandations Q1 à Q13 retenues, dont Q1 proposeur de L3 déterministe sans LLM, Q3 recalcul de la provenance de l'entrée de L3 (T115), Q4 miroir de providers depuis `releases.hashicorp.com`, Q5 pack `iac` dans le moteur OPA embarqué, Q6 coût `not_evaluated` en M3 (écart de lecture de C2 accepté : « chaîne verte » hors coût), Q8 C2 sur la racine `infra`, Q9 exceptions de scanners centralisées, Q10 aucun apply en M3, Q13 (fd) et (cf) dans T01). Mode allégé maintenu. Tag `m3-start` à poser par l'humain.
 
@@ -3149,3 +3153,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-03 14:10 [harnais] PHASE FREE (discipline TDD suspendue) : P3a cycle 3 done: Issue, Verify, ephemeral signer, signer ports
 
 - 2026-12-03 14:10 [harnais] phase : tests -> free
+
+- 2026-12-03 16:17 [harnais] phase : free -> tests
+
+- 2026-12-03 16:20 [harnais] phase : tests -> impl
+
+- 2026-12-03 16:21 [harnais] PHASE FREE (discipline TDD suspendue) : signer-no-llm passes repository and negative controls; record P3b evidence
+
+- 2026-12-03 16:21 [harnais] phase : impl -> free

@@ -2,6 +2,12 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P3b, séparation du signataire et base de confiance
+
+- `go test ./internal/archtest -run '^TestSignerNoLLM$' -count=1` : rouge, `undefined: linksSignerAndLLM`, puis vert (5 contrôles synthétiques et dépendances des commandes). Le filtre C5 rend `1`. Le contrôle C6 rend `3`.
+- `make -f Makefile verify-quick` : rc=2, compilation réussie, lint `0 issues.`. Unique échec de la suite courte : `TestCheckCommand/full_without_toolchain_fails_closed`, sortie `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+- `make -f Makefile opa-test` : `PASS: 226/226`. Le test long `TestPackageDirsRealModule` rencontre un faux répertoire VCS de l'environnement dans `/tmp` (`error obtaining VCS status: exit status 128`). Relancé dans un répertoire temporaire Git initialisé : rc=0. Avec ce même TMPDIR, `make -f Makefile arch-test` entier : rc=0, paquet archtest en 22,761 s et workflowcheck réussi.
+
 ## 2026-12-03 : P3a, canonisation, schéma RPA, émission et vérification (Claude Code)
 
 - Cycles 1 à 3 en tests puis impl. `go test ./internal/evidence/... ./internal/verify/ -count=1` rc=0 ; `golangci-lint run ./internal/evidence/... ./internal/secrets/... ./internal/verify/...` `0 issues.` ; `make -f Makefile verify-quick` rc=0 après chaque cycle.
