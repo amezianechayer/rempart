@@ -121,6 +121,10 @@ func TestStaticGateConfiguredReferences(t *testing.T) {
 		"splat_index":      res("aws_db_instance", "  vpc_security_group_ids = aws_security_group.decoy[*].tags[\"k\"]\n"),
 		"legacy_splat":     res("aws_iam_role", "  managed_policy_arns = aws_iam_policy.decoy.*.tags.real\n"),
 		"splat_identifier": res("aws_db_subnet_group", "  subnet_ids = aws_subnet.p[*].id\n"),
+		// Fourth pass (T240): a literal beside a reference leaves no trace in
+		// the references of the plan, the model would read the reference only.
+		"mixed_managed": res("aws_iam_role", "  managed_policy_arns = [\"arn:aws:iam::aws:policy/AdministratorAccess\", aws_iam_policy.d.arn]\n"),
+		"mixed_groups":  res("aws_db_instance", "  vpc_security_group_ids = [\"sg-0open\", aws_security_group.a.id]\n"),
 	}
 	for name, extra := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -134,7 +138,8 @@ func TestStaticGateConfiguredReferences(t *testing.T) {
 		"bare_role":      res("aws_iam_role_policy", "  role = aws_iam_role.r.name\n"),
 		"wrapped_role":   res("aws_iam_role_policy", "  role = \"${aws_iam_role.r.name}\"\n"),
 		"literal_arn":    res("aws_iam_role_policy_attachment", "  role       = \"actor\"\n  policy_arn = \"arn:aws:iam::aws:policy/ReadOnlyAccess\"\n"),
-		"managed_list":   res("aws_iam_role", "  managed_policy_arns = [aws_iam_policy.a.arn, \"arn:aws:iam::aws:policy/ReadOnlyAccess\"]\n"),
+		"managed_list":   res("aws_iam_role", "  managed_policy_arns = [aws_iam_policy.a.arn, aws_iam_policy.b.arn]\n"),
+		"literal_list":   res("aws_iam_role", "  managed_policy_arns = [\"arn:aws:iam::aws:policy/ReadOnlyAccess\"]\n"),
 		"variable":       res("aws_subnet", "  vpc_id = var.vpc_id\n"),
 		"subnet_list":    res("aws_db_subnet_group", "  subnet_ids = [aws_subnet.a.id, aws_subnet.b.id]\n"),
 		"indexed_subnet": res("aws_instance", "  subnet_id = aws_subnet.p[0].id\n"),

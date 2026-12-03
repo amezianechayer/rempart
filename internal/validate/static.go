@@ -693,7 +693,12 @@ func (g *gate) checkConfiguredReferences(e entry, b *hclsyntax.Block, address st
 		}
 		ok := bareReference(a.Expr)
 		if t, isTuple := a.Expr.(*hclsyntax.TupleConsExpr); isTuple {
-			ok = !slices.ContainsFunc(t.Exprs, func(x hclsyntax.Expression) bool { return !bareReference(x) })
+			// Every element bare, and either all literals or all references:
+			// a literal beside a reference leaves no trace in the references
+			// of the plan (fourth pass of the review of P2b, T240).
+			literal := func(x hclsyntax.Expression) bool { return len(x.Variables()) == 0 }
+			ok = !slices.ContainsFunc(t.Exprs, func(x hclsyntax.Expression) bool { return !bareReference(x) }) &&
+				(!slices.ContainsFunc(t.Exprs, literal) || !slices.ContainsFunc(t.Exprs, func(x hclsyntax.Expression) bool { return !literal(x) }))
 		}
 		if !ok {
 			g.add(CodeStaticAttribute, e.path, a.NameRange.Start.Line, address, "reference read by the formal model outside a literal or a bare reference")
