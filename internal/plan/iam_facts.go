@@ -177,7 +177,7 @@ func iamStatement(s PolicyStatement, trust bool) (IAMStatement, bool) {
 	}
 	for _, list := range [][]string{s.Resource, s.NotResource} {
 		for _, r := range list {
-			if !iamResourcePattern(r) {
+			if !ValidIAMResourcePattern(r) {
 				return o, false
 			}
 		}

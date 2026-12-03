@@ -48,7 +48,7 @@ func iamEntityARN(s, kind string) bool {
 	return iamName(path[last+1:])
 }
 
-func iamResourcePattern(s string) bool {
+func ValidIAMResourcePattern(s string) bool {
 	if s == "*" {
 		return true
 	}

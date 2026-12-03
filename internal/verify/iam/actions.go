@@ -41,22 +41,32 @@ func shortestAction(invariant []string, allow Patterns, denies []Patterns, alpha
 		return "", ErrLimit
 	}
 	sets := append([]Patterns{{Globs: invariant}, allow}, denies...)
+	m, err := actionMachine(sets)
+	if err != nil {
+		return "", err
+	}
+	return m.search(alphabet, actionStep, 3, &searchBudget{states: limit, positions: maxStoredPositions, work: maxTransitionsWork}, func(hit []bool) (bool, error) {
+		return hit[0] && hit[1] && !slices.Contains(hit[2:], true), nil
+	})
+}
+
+func actionMachine(sets []Patterns) (machine, error) {
 	m := machine{terminal: map[int]int{}, sets: sets}
 	for i, set := range sets {
 		if len(set.Globs) == 0 {
-			return "", ErrPattern
+			return machine{}, ErrPattern
 		}
 		for _, p := range set.Globs {
 			if len(p) >= maxPositions-len(m.tape) {
-				return "", ErrLimit
+				return machine{}, ErrLimit
 			}
 			if !plan.ValidIAMActionPattern(p) {
-				return "", ErrPattern
+				return machine{}, ErrPattern
 			}
 			m.add(strings.ToLower(p), i)
 		}
 	}
-	return m.search(alphabet, limit)
+	return m, nil
 }
 
 // Each offset is an NFA position: a literal or '?' advances, '*' loops
@@ -81,8 +91,38 @@ func (m *machine) add(p string, group int) {
 	m.terminal[len(m.tape)] = group
 	m.tape = append(m.tape, 0)
 	m.start = append(m.start, start)
-	if m.tape[start] == '*' {
+	if repeating(m.tape[start]) {
 		m.start = append(m.start, start+1)
+	}
+}
+
+// Internal tokens are disjoint from the admitted policy grammar. They
+// constrain generated role scopes and wildcards inside ARN segments.
+const (
+	digitToken byte = 1 + iota
+	nameToken
+	nameStar
+	pathStar
+	segmentAny
+	segmentStar
+)
+
+func repeating(t byte) bool { return t == '*' || t == nameStar || t == pathStar || t == segmentStar }
+
+func matches(t, c byte) bool {
+	switch t {
+	case '*', '?':
+		return true
+	case digitToken:
+		return c >= '0' && c <= '9'
+	case nameToken, nameStar:
+		return strings.IndexByte(roleNameChars, c) >= 0
+	case pathStar:
+		return c == '/' || strings.IndexByte(roleNameChars, c) >= 0
+	case segmentStar, segmentAny:
+		return c != ':'
+	default:
+		return t == c
 	}
 }
 
@@ -90,18 +130,17 @@ func (m *machine) step(dst, live []int, c byte) []int {
 	dst = dst[:0]
 	last := -1
 	for _, p := range live {
-		switch m.tape[p] {
-		case '*':
-		case '?', c:
-			p++
-		default:
+		if !matches(m.tape[p], c) {
 			continue
+		}
+		if !repeating(m.tape[p]) {
+			p++
 		}
 		if p > last {
 			dst = append(dst, p)
 			last = p
 		}
-		if m.tape[p] == '*' && p+1 > last {
+		if repeating(m.tape[p]) && p+1 > last {
 			dst = append(dst, p+1)
 			last = p + 1
 		}
@@ -109,19 +148,16 @@ func (m *machine) step(dst, live []int, c byte) []int {
 	return dst
 }
 
-func (m *machine) accepts(live []int, matched []bool) bool {
+func (m *machine) membership(live []int, matched []bool) {
 	clear(matched)
 	for _, p := range live {
 		if m.tape[p] == 0 {
 			matched[m.terminal[p]] = true
 		}
 	}
-	for i, hit := range matched {
-		if (hit != m.sets[i].Except) != (i < 2) {
-			return false
-		}
+	for i, set := range m.sets {
+		matched[i] = matched[i] != set.Except
 	}
-	return true
 }
 
 // Intersect with the language of concrete actions: a nonempty service,
@@ -167,25 +203,39 @@ func stateKey(live []int, domain byte) string {
 	return string(b)
 }
 
-func (m *machine) search(alphabet string, limit int) (string, error) {
+type searchBudget struct{ states, positions, work int }
+
+func (m *machine) search(alphabet string, step func(byte, byte) (byte, bool), final byte, budget *searchBudget, accept func([]bool) (bool, error)) (string, error) {
+	budget.states--
+	budget.positions -= len(m.start)
+	if budget.states < 0 || budget.positions < 0 {
+		return "", ErrLimit
+	}
 	nodes := []node{{live: m.start}}
 	seen := map[string]bool{stateKey(m.start, 0): true}
 	matched := make([]bool, len(m.sets))
 	var next []int
-	work, stored := 0, len(m.start)
+
 	for i := 0; i < len(nodes); i++ {
 		n := nodes[i]
-		if n.domain == 3 && m.accepts(n.live, matched) {
-			return word(nodes, i), nil
+		if n.domain == final {
+			m.membership(n.live, matched)
+			ok, err := accept(matched)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				return word(nodes, i), nil
+			}
 		}
 		for j := range len(alphabet) {
 			c := alphabet[j]
-			state, ok := actionStep(n.domain, c)
+			state, ok := step(n.domain, c)
 			if !ok {
 				continue
 			}
-			work += len(n.live) + 1
-			if work > maxTransitionsWork {
+			budget.work -= len(n.live) + 1
+			if budget.work < 0 {
 				return "", ErrLimit
 			}
 			next = m.step(next, n.live, c)
@@ -198,8 +248,9 @@ func (m *machine) search(alphabet string, limit int) (string, error) {
 			if seen[key] {
 				continue
 			}
-			stored += len(next)
-			if len(nodes) >= limit || stored > maxStoredPositions {
+			budget.states--
+			budget.positions -= len(next)
+			if budget.states < 0 || budget.positions < 0 {
 				return "", ErrLimit
 			}
 			seen[key] = true

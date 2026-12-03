@@ -13,6 +13,8 @@ Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.m
 
 - 2026-12-02, P2b cycle 3 : faits IAM des rôles, utilisateurs, politiques, attachements et confiance. Les inconnues et les valeurs hors grammaire restent explicites. Tests des deux instantanés verts, contrôles et seule exception d’isolation dans PROGRESS.
 
+- 2026-12-03, P2b cycle 4. Le témoin doit satisfaire Allow et échapper aux Deny sur une même ressource. L’ARN de rôle conserve ses parties connues. Comparaisons Go vertes, contrôle général sous dérogation d’isolation.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -2976,3 +2978,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-02 21:40 [harnais] PHASE FREE (discipline TDD suspendue) : Typed IAM facts including unknown policies and direct bindings are green
 
 - 2026-12-02 21:40 [harnais] phase : impl -> free
+
+- 2026-12-03 10:58 [harnais] phase : free -> tests
+
+- 2026-12-03 10:58 [harnais] phase : tests -> impl
+
+- 2026-12-03 11:00 [harnais] PHASE FREE (discipline TDD suspendue) : Bounded joint action/resource witnesses and role scope tests are green
+
+- 2026-12-03 11:00 [harnais] phase : impl -> free

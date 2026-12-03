@@ -28,6 +28,8 @@
 
 - P2b cycle 3 livré : prochaine action, croiser les ressources des énoncés avec les actions et les ARN des rôles sélectionnés, puis brancher l’obligation propositionnelle.
 
+- **Reprise du 2026-12-03** : Cycle 4 livré. Prochaine action : brancher les politiques, les attachements et la confiance sur le moteur propositionnel, puis vérifier les scénarios 03, 04, 05, 13 et les mutations. P2a reste en attente de troisième revue.
+
 ## Contexte et découpage de la tâche
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
