@@ -6,6 +6,9 @@
 
 - Cycle C5/C6 sous Codex : règle transitive `signer-no-llm` sur chaque commande, cinq contrôles synthétiques et documentation de la base de confiance D12. C5 : 1 ; C6 : 3. C8 : unique échec de la suite courte dû à l'isolation, à valider sur un exécuteur avec isolation (sortie dans PROGRESS). Validation humaine reçue pour aligner la fixture RPA et exiger le même UUID à l'émission et à la vérification.
 
+- Cycle de liaison au tenant : fixture d'émission alignée sur l'UUID avec accord humain. Test négatif rouge sur les deux API puis vert. C1 rend 14. C8 à valider sur un exécuteur avec isolation (seul échec nommé dans PROGRESS). Pour finir (ka), arbitrage demandé sur le nouveau format de l'empreinte D6 et la transition depuis les vecteurs publiés.
+- D7 à reprendre avant C2 : `internal/evidence/issue.go`, `materialHashes`, hache un tableau JCS d'empreintes dans l'ordre reçu. D7 demande les netstrings triées de l'identifiant de chaque obligation et de l'empreinte de son texte. Inclure des vecteurs pour permutation des obligations et substitution d'identifiant. La revue de P3 reste à faire.
+
 ## Jalon courant
 M3 (démarré le 2026-11-25 ; découpage `docs/plans/M3-overview.md` **validé** par l'humain le 2026-11-25, « validé, suis tes recommandations, commence T01 » : 9 tâches, recommandations Q1 à Q13 retenues, dont Q1 proposeur de L3 déterministe sans LLM, Q3 recalcul de la provenance de l'entrée de L3 (T115), Q4 miroir de providers depuis `releases.hashicorp.com`, Q5 pack `iac` dans le moteur OPA embarqué, Q6 coût `not_evaluated` en M3 (écart de lecture de C2 accepté : « chaîne verte » hors coût), Q8 C2 sur la racine `infra`, Q9 exceptions de scanners centralisées, Q10 aucun apply en M3, Q13 (fd) et (cf) dans T01). Mode allégé maintenu. Tag `m3-start` à poser par l'humain.
 
@@ -3161,3 +3164,11 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-03 16:21 [harnais] PHASE FREE (discipline TDD suspendue) : signer-no-llm passes repository and negative controls; record P3b evidence
 
 - 2026-12-03 16:21 [harnais] phase : impl -> free
+
+- 2026-12-03 16:25 [harnais] phase : free -> tests
+
+- 2026-12-03 16:26 [harnais] phase : tests -> impl
+
+- 2026-12-03 16:26 [harnais] PHASE FREE (discipline TDD suspendue) : RPA cross-tenant rejection and existing evidence tests pass; record verification
+
+- 2026-12-03 16:26 [harnais] phase : impl -> free

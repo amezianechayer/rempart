@@ -2,6 +2,11 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P3b, contrôle du tenant des invariants
+
+- `go test ./internal/evidence -run '^TestRPAInvariantTenantBinding$' -count=1` : rouge, `Issue` et `Verify` renvoyaient tous deux une erreur nulle pour un UUID différent. Après correction, `go test ./internal/evidence/... -count=1` : rc=0 pour les deux paquets. C1 relancé avec la commande de l'ADR : `14`.
+- `make -f Makefile verify-quick` : rc=2, compilation réussie, lint `0 issues.`. Unique échec : `TestCheckCommand/full_without_toolchain_fails_closed`, sortie `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+
 ## 2026-12-03 : P3b, séparation du signataire et base de confiance
 
 - `go test ./internal/archtest -run '^TestSignerNoLLM$' -count=1` : rouge, `undefined: linksSignerAndLLM`, puis vert (5 contrôles synthétiques et dépendances des commandes). Le filtre C5 rend `1`. Le contrôle C6 rend `3`.

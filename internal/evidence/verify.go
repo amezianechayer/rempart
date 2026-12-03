@@ -111,7 +111,7 @@ func Verify(raw []byte, o VerifyOptions) (RPA, error) {
 		return RPA{}, ErrRevoked
 	}
 	// Step 4: hashes recomputed from the materials.
-	h, err := materialHashes(o.Materials)
+	h, err := materialHashes(o.Materials, o.Tenant)
 	if err != nil {
 		return RPA{}, err
 	}

@@ -67,7 +67,10 @@ func sha256Hex(b []byte) string {
 // hashes are the six hashes of D9, recomputed from the materials.
 type hashes struct{ plan, planJSON, prior, candidate, set, obligations string }
 
-func materialHashes(m Materials) (hashes, error) {
+func materialHashes(m Materials, tenant tenancy.ID) (hashes, error) {
+	if m.Invariants.TenantID != string(tenant) {
+		return hashes{}, fmt.Errorf("%w: invariant tenant", ErrMaterials)
+	}
 	prior, err := CanonicalOf(m.Prior)
 	if err != nil {
 		return hashes{}, fmt.Errorf("%w: prior snapshot", ErrMaterials)
@@ -183,7 +186,7 @@ func Issue(ctx context.Context, in IssueInput, s ports.Signer) (RPA, []byte, err
 	if _, err := tenancy.ParseID(string(in.TenantID)); err != nil {
 		return RPA{}, nil, fmt.Errorf("%w: tenant", ErrIssue)
 	}
-	h, err := materialHashes(in.Materials)
+	h, err := materialHashes(in.Materials, in.TenantID)
 	if err != nil {
 		return RPA{}, nil, err
 	}

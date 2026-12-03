@@ -25,7 +25,7 @@ var t0 = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 const planJSON = `{"format_version":"1.2","resource_changes":[{"address":"aws_db_instance.orders","mode":"managed","type":"aws_db_instance","name":"orders",` +
 	`"provider_name":"registry.opentofu.org/hashicorp/aws","change":{"actions":["create"],"before":null,"after":{"publicly_accessible":false},"after_unknown":{}}}]}`
 
-const invariantsJSON = `{"schema_version":"1","tenant_id":"acme","invariants":[{"id":"INV-NET-001","version":1,"kind":"no_reach","status":"approved","params":{"targets":{"types":["aws_db_instance"]},"paths":["direct"]}}]}`
+const invariantsJSON = `{"schema_version":"1","tenant_id":"` + tenantID + `","invariants":[{"id":"INV-NET-001","version":1,"kind":"no_reach","status":"approved","params":{"targets":{"types":["aws_db_instance"]},"paths":["direct"]}}]}`
 
 type fixture struct {
 	in     IssueInput
@@ -400,5 +400,20 @@ func TestEphemeralKeyNeverTrusted(t *testing.T) {
 	pub := f.signer.PublicKey()
 	if len(pub) != ed25519.PublicKeySize {
 		t.Errorf("public key of %d bytes", len(pub))
+	}
+}
+
+// The report and its materials may agree while belonging to another tenant.
+func TestRPAInvariantTenantBinding(t *testing.T) {
+	f := newFixture(t)
+	raw := f.issue(t)
+	f.in.Materials.Invariants.TenantID = "9a7e280e-ef81-4a14-8f66-3af601d8f6df"
+	f.in.Report.InvariantSetSHA256 = f.in.Materials.Invariants.SHA256()
+	if _, raw, err := Issue(t.Context(), f.in, f.signer); !errors.Is(err, ErrMaterials) || len(raw) != 0 {
+		t.Errorf("Issue accepted foreign invariants or returned the wrong error: %v", err)
+	}
+	f.opts.Materials = f.in.Materials
+	if _, err := Verify(raw, f.opts); !errors.Is(err, ErrMaterials) {
+		t.Errorf("Verify accepted foreign invariants or returned the wrong error: %v", err)
 	}
 }
