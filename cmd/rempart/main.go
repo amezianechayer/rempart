@@ -37,6 +37,8 @@ func main() {
 // run is the testable entry point: 0 success, 1 refused, 2 usage.
 func run(args []string, stdout, stderr io.Writer) int {
 	switch {
+	case len(args) > 0 && args[0] == "proof":
+		return runProof(args[1:], stdout, stderr)
 	case len(args) > 0 && args[0] == "design":
 		return runDesign(args[1:], stdout, stderr)
 	case len(args) > 0 && args[0] == "threat":
@@ -44,6 +46,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case len(args) > 0 && args[0] == "check":
 		return runCheckCommand(args[1:], stdout, stderr)
 	}
-	_, _ = fmt.Fprintln(stderr, name+": "+usage+"\n"+threatUsage+"\n"+checkUsage)
+	_, _ = fmt.Fprintln(stderr, name+": "+usage+"\n"+threatUsage+"\n"+checkUsage+"\n"+proofUsage)
 	return exitUsage
 }

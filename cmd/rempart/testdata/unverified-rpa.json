@@ -1,0 +1,41 @@
+{
+  "schema_version": "1",
+  "proof_id": "3f1c2b6e-8d4a-4c1e-9b2a-7e5d6c4b3a21",
+  "evidence_type": "signed_verification_attestation",
+  "tenant_id": "0b6f2a8e-3c4d-4e5f-8a9b-1c2d3e4f5a6b",
+  "cloud_account_id": "123456789012",
+  "change_id": "chg-1",
+  "principal_id": "user:alice",
+  "plan_sha256": "abababababababababababababababababababababababababababababababab",
+  "plan_json_sha256": "abababababababababababababababababababababababababababababababab",
+  "prior_state_sha256": "abababababababababababababababababababababababababababababababab",
+  "candidate_state_sha256": "abababababababababababababababababababababababababababababababab",
+  "invariant_set_sha256": "abababababababababababababababababababababababababababababababab",
+  "obligations_sha256": "abababababababababababababababababababababababababababababababab",
+  "model_compiler_version": "rempart-formal/2",
+  "solver": {
+    "name": "z3",
+    "version": "4.15.4",
+    "sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  "results": [],
+  "aggregate": "VERIFIED",
+  "decision_hint": "verified",
+  "coverage": {
+    "modeled": [],
+    "irrelevant": [],
+    "additive": [],
+    "restrictive": []
+  },
+  "assumptions": [],
+  "unsupported": [],
+  "issued_at": "2026-12-03T10:00:00Z",
+  "expires_at": "2026-12-03T10:30:00Z",
+  "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "proof_certificate": null,
+  "signature": {
+    "alg": "ed25519",
+    "key_id": "rempart-rpa-0b6f2a8e-3c4d-4e5f-8a9b-1c2d3e4f5a6b:v1",
+    "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}

@@ -4,6 +4,8 @@
 
 ## P3b en cours, 2026-12-03
 
+- Inspection D9/D16 par la CLI livrée sous Codex. Retour en phase tests pour distinguer l'agrégat du résultat brut du solveur. `TestProofInspectLabels` rouge (usage) puis vert avec quatre refus. Vérification rapide : unique échec d'isolation nommé dans PROGRESS, à valider sur un exécuteur avec isolation.
+
 - Cycle C5/C6 sous Codex : règle transitive `signer-no-llm` sur chaque commande, cinq contrôles synthétiques et documentation de la base de confiance D12. C5 : 1 ; C6 : 3. C8 : unique échec de la suite courte dû à l'isolation, à valider sur un exécuteur avec isolation (sortie dans PROGRESS). Validation humaine reçue pour aligner la fixture RPA et exiger le même UUID à l'émission et à la vérification.
 
 - Cycle de liaison au tenant : fixture d'émission alignée sur l'UUID avec accord humain. Test négatif rouge sur les deux API puis vert. C1 rend 14. C8 à valider sur un exécuteur avec isolation (seul échec nommé dans PROGRESS). Pour finir (ka), arbitrage demandé sur le nouveau format de l'empreinte D6 et la transition depuis les vecteurs publiés.
@@ -3172,3 +3174,17 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-03 16:26 [harnais] PHASE FREE (discipline TDD suspendue) : RPA cross-tenant rejection and existing evidence tests pass; record verification
 
 - 2026-12-03 16:26 [harnais] phase : impl -> free
+
+- 2026-12-03 16:31 [harnais] phase : free -> tests
+
+- 2026-12-03 16:31 [harnais] phase : tests -> impl
+
+- 2026-12-03 16:31 [harnais] RETOUR EN PHASE TESTS depuis impl : label the aggregate as a reported verification outcome, including statuses decided before solver execution
+
+- 2026-12-03 16:31 [harnais] phase : impl -> tests
+
+- 2026-12-03 16:32 [harnais] phase : tests -> impl
+
+- 2026-12-03 16:32 [harnais] PHASE FREE (discipline TDD suspendue) : proof inspection labels and strict rejection tests pass
+
+- 2026-12-03 16:32 [harnais] phase : impl -> free
