@@ -15,6 +15,8 @@ func TestModelCompilerVersion(t *testing.T) {
 		"invariants.go", "network.go", "encode.go", "iam_model.go", "iam/actions.go", "iam/permissions.go", "smt/smt.go",
 		// Review of P2b, finding 6: resolution, decoding and status mapping.
 		"../plan/references.go", "../plan/decode.go", "../plan/state.go", "engine.go",
+		// P3: the canonical form of D10 hashes the invariant set.
+		"../evidence/canonical.go",
 	}
 	h := sha256.New()
 	for _, file := range files {
@@ -28,7 +30,7 @@ func TestModelCompilerVersion(t *testing.T) {
 		h.Write(data)
 		h.Write([]byte(","))
 	}
-	pins := map[string]string{"rempart-formal/2": "1f0b1a9a5818979b9ac2be4a8969415ca46754ef49b4bbaa4b3f113d9a1aa222"}
+	pins := map[string]string{"rempart-formal/2": "80173d913a2e58577da25736aa858a88b64e36972d6be1dd77f73b587d085bb4"}
 	if got := fmt.Sprintf("%x", h.Sum(nil)); got != pins[ModelCompilerVersion] {
 		t.Fatalf("compiler %s, table/template fingerprint %s", ModelCompilerVersion, got)
 	}

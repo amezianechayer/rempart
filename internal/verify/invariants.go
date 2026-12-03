@@ -13,6 +13,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/amezianechayer/rempart/internal/evidence"
 	"github.com/amezianechayer/rempart/internal/plan"
 	"github.com/amezianechayer/rempart/schemas"
 )
@@ -212,26 +213,14 @@ func checkJSON(raw []byte) error {
 	return nil
 }
 
-// canonical renders v in the canonical form of D10 for the closed subset of
-// the invariants (ASCII strings of closed grammars, integers, objects,
-// arrays): object keys sorted, no insignificant space, no HTML escaping.
-// On this subset it is the output of RFC 8785.
+// canonical renders a loaded invariant in the canonical form of D10
+// (evidence.CanonicalOf, P3). A loaded invariant is always in the subset.
 func canonical(v any) []byte {
-	b, err := json.Marshal(v)
+	b, err := evidence.CanonicalOf(v)
 	if err != nil {
 		panic("verify: canonical form of a loaded invariant: " + err.Error())
 	}
-	var generic any
-	if err := json.Unmarshal(b, &generic); err != nil {
-		panic("verify: canonical form of a loaded invariant: " + err.Error())
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(generic); err != nil {
-		panic("verify: canonical form of a loaded invariant: " + err.Error())
-	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return b
 }
 
 func hexSum(b []byte) string {
