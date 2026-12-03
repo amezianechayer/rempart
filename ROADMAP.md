@@ -26,7 +26,11 @@
 
 | Élément | État | Prochaine action |
 |---|---|---|
-| H-0017 | En attente de l'humain | Accepter l'ADR 0017, répondre à Q1 à Q12, appliquer la proposition 0015 |
+| M3P P3 `proof-artifact` | P3a faite (canonisation, schéma RPA, `Issue`, `Verify`) ; P3b à faire | P3b : règle `signer-no-llm`, `TRUSTED_COMPUTING_BASE.md`, rejeu Z3, adaptateur OpenBao Transit ; puis revue sécurité de P3 |
+| Amendement 13 de l'ADR 0017 (configuration embarquée du plan, obligation (kh)) | À décider par l'humain | Avant P5 |
+| T231 (Deny créé dans le même plan) | Décision humaine ouverte | Recommandation : garder l'hypothèse affichée en M3P |
+| Obligations issues de P2 : (jz), (ka) à (ki) | Ouvertes | Échéances dans `docs/STATUS.md` (entrée « P2 CLOSE ») ; (kj) [P6] issue de P3a |
+| Proposition 0015 | À appliquer par l'humain | Nouvelle version des instructions permanentes |
 | Obligations datées (jn), (jo), (jp) et (jq) | Ouvertes, issues des revues du 2026-12-02 | (jn), (jo) et (jp) avant M3-T05, (jq) avant M4 |
 | H3-design bis | Baseline `design` à refaire par l'humain | Sans elle, `make verify` échoue |
 | Propositions 0011, 0012, 0014 (CI) et 0013 (garde IaC) | À appliquer par l'humain | H-CI-2, H-CI-3 |
