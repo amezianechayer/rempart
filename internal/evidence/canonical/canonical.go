@@ -1,4 +1,7 @@
-package evidence
+// Package canonical renders the canonical form of ADR 0017 D10: the JCS
+// form of RFC 8785 on the integer-only subset. A leaf package: the formal
+// model (internal/verify) and the evidence (internal/evidence) both use it.
+package canonical
 
 import (
 	"bytes"
@@ -16,7 +19,7 @@ import (
 // ErrNotCanonical: a value outside the subset of D10 (ADR 0017): a float, an
 // integer outside ±(2^53 - 1), a string that is not UTF-8, a duplicate key,
 // a type outside JSON. Never a silent rendering.
-var ErrNotCanonical = errors.New("evidence: value outside the canonical subset")
+var ErrNotCanonical = errors.New("canonical: value outside the canonical subset")
 
 // maxSafe is 2^53 - 1, the largest integer every JSON reader keeps exact.
 const maxSafe = 1<<53 - 1

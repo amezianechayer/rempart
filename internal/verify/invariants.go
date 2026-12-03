@@ -13,7 +13,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/amezianechayer/rempart/internal/evidence"
+	"github.com/amezianechayer/rempart/internal/evidence/canonical"
 	"github.com/amezianechayer/rempart/internal/plan"
 	"github.com/amezianechayer/rempart/schemas"
 )
@@ -213,10 +213,10 @@ func checkJSON(raw []byte) error {
 	return nil
 }
 
-// canonical renders a loaded invariant in the canonical form of D10
-// (evidence.CanonicalOf, P3). A loaded invariant is always in the subset.
-func canonical(v any) []byte {
-	b, err := evidence.CanonicalOf(v)
+// canonicalForm renders a loaded invariant in the canonical form of D10
+// (canonical.CanonicalOf, P3). A loaded invariant is always in the subset.
+func canonicalForm(v any) []byte {
+	b, err := canonical.CanonicalOf(v)
 	if err != nil {
 		panic("verify: canonical form of a loaded invariant: " + err.Error())
 	}
@@ -229,7 +229,7 @@ func hexSum(b []byte) string {
 }
 
 // SHA256 is the hash of the canonical form of the invariant.
-func (inv Invariant) SHA256() string { return hexSum(canonical(inv)) }
+func (inv Invariant) SHA256() string { return hexSum(canonicalForm(inv)) }
 
 // SHA256 is invariant_set_sha256: the hash of the canonical form of the
 // approved invariants, sorted by id.
@@ -238,7 +238,7 @@ func (s InvariantSet) SHA256() string {
 	if approved == nil {
 		approved = []Invariant{}
 	}
-	return hexSum(canonical(approved))
+	return hexSum(canonicalForm(approved))
 }
 
 // kindTypes are the resource types an invariant of each kind selects.

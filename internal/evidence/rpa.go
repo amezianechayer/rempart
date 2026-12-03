@@ -157,13 +157,13 @@ func ValidateRPA(raw []byte) error {
 func SigningPayload(r RPA) ([]byte, error) {
 	raw, err := json.Marshal(r)
 	if err != nil {
-		return nil, notCanonical("encoding: %v", err)
+		return nil, fmt.Errorf("%w: encoding", ErrNotCanonical)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var m map[string]any
 	if err := dec.Decode(&m); err != nil {
-		return nil, notCanonical("decoding: %v", err)
+		return nil, fmt.Errorf("%w: decoding", ErrNotCanonical)
 	}
 	delete(m, "signature")
 	return Canonical(m)

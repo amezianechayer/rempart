@@ -1,4 +1,4 @@
-package evidence
+package canonical
 
 import (
 	"bytes"
