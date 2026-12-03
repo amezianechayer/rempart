@@ -43,6 +43,12 @@ Pour une cible `VIOLATED` : le chemin depuis `internet` en adresses de ressource
 
 - État de référence : l'état antérieur du plan (ni l'état observé, M5, ni les écarts, M6).
 - Chemins transitifs : chaque nœud intermédiaire est supposé pouvoir pivoter (ADR 0010 D1).
+- Associations de tables de routage : celles du plan seulement.
+- Références lues par la configuration : elles gardent la valeur de la ressource nommée (un Deny lié ainsi est lu absent).
+- Deny IAM du plan : appliqués avec le plan.
+- Droits d'une identité IAM : ceux que montre le plan.
+
+La version du compilateur du modèle est `rempart-formal/2` (revue de P2b : fait `ResourcePolicy`, étiquettes effectives, liaisons lues par la configuration).
 
 ## 5. Concordance
 

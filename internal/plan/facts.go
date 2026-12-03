@@ -60,6 +60,9 @@ type Ref struct {
 	Status  Status
 	Address string
 	From    Provenance
+	// Configured: the value is unknown at plan time and Address is read from
+	// the references of the configuration (D3, assumption of the report).
+	Configured bool
 }
 
 // Refs is a list of references. Unknown, Addresses holds those resolved.
@@ -67,6 +70,8 @@ type Refs struct {
 	Status    Status
 	Addresses []string
 	From      Provenance
+	// Configured: as for Ref.
+	Configured bool
 }
 
 // Text is a value in a closed grammar (protocol, ARN, action, account).
@@ -163,6 +168,9 @@ type ResourceFacts struct {
 	Tags            Tags
 	Network         *NetworkFacts
 	IAM             *IAMFacts
+	// ResourcePolicy is the presence of a resource policy that may grant an
+	// identity rights (aws_kms_key), absent for other types (T228).
+	ResourcePolicy Text
 }
 
 // typeClasses is the exhaustive table of D3: every type the model reads.

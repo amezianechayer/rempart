@@ -214,6 +214,14 @@ Utilisateur ↔ API ; plan de contrôle ↔ fournisseur LLM ; plan de contrôle 
 | T225 | Table principale établie à tort par `aws_default_route_table` alors que `main_route_table_id` du VPC désigne une table hors plan | T | Table par défaut principale seulement si le VPC la désigne ; table principale hors plan : alternative libre | `TestDefaultTableNeverHidesOutsideMain` |
 | T226 | Adresse publique rafraîchie non lue (`public_ip` d'instance issu d'une EIP ou d'une association gérée ailleurs) ; T219 complétée | T, I | `public_ip` connu non vide : alternative publique ; `primary_network_interface` non lu : écart additif | `TestConfigurationAllowList`, `TestPublicIPNeverUnread` |
 | T227 | Association explicite d'un sous-réseau existant gérée hors du plan, invisible | T | Hypothèse affichée dans chaque rapport (`AssumptionAssociations`) jusqu'à l'état observé (M5, obligation (kd)) | `TestAssociationOutsidePlanAssumed` |
+| T228 | Politique de ressource du plan classée hors IAM (clé KMS) qui accorde un droit à un principal sélectionné | E | Fait `ResourcePolicy` (présent, inconnu, absent) ; présent ou inconnu : écart additif pour les invariants IAM, jamais pour le réseau | `TestKMSKeyPolicyFact`, `TestKMSKeyPolicyNeverVerifies` |
+| T229 | Étiquettes effectives inconnues (`tags_all` calculé) lues par `tags` : cible ou principal exclu de la sélection | T, E | `tags_all` inconnu : étiquettes inconnues ; `tags` lu seulement si le plan n'a aucun `tags_all` | `TestTagsAllUnknownIsUnknown`, `TestTagsAllUnknownNeverHidesTarget` |
+| T230 | Liaison IAM résolue par la configuration alors que l'expression transforme la référence (interpolation, fonction admise) : Deny supposé appliqué | T, E | Liaison lue par la configuration marquée (`Configured`) ; ses Deny sont incertains, donc lus absents ; ses Allow suivent l'hypothèse affichée `AssumptionConfiguredReferences` | `TestConfiguredBindingMarked`, `TestConfiguredDenyNeverRemovesAllow`, `TestIAMAssumptionsStated` |
+| T231 | Deny introduit dans le même plan que l'Allow qu'il neutralise : fenêtre d'application ou échec partiel | E | Hypothèse affichée `AssumptionDenyApplied` ; lecture plus stricte (Deny nouveau lu absent) soumise à l'humain | `TestIAMAssumptionsStated` |
+| T232 | Droits d'une identité existante gérés hors du plan (politiques et groupes d'un utilisateur, rôle sans attributs rafraîchis) invisibles | E | Hypothèse affichée `AssumptionIdentityRights` jusqu'à l'état observé (M5) | `TestIAMAssumptionsStated` |
+| T233 | Résolution IAM par nom qui ignore l'alias du fournisseur | T | Atténuée par la garde statique (aucun identifiant par alias, `internal/validate/static.go`) ; obligation (jz) étendue à l'IAM | obligation (jz) |
+
+T228 à T233 insérées le 2026-12-03 sur la revue sécurité de M3P P2b (verdict BLOCK, trois hauts corrigés).
 
 T224 à T227 insérées le 2026-12-02 sur la seconde passe de revue de M3P P2a (verdict BLOCK, trois hauts corrigés).
 

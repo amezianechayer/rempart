@@ -79,7 +79,7 @@ func snapshot(side Side, rs []Resource) Snapshot {
 	out := Snapshot{Side: side, Resources: []ResourceFacts{}}
 	for _, r := range rs {
 		class, _ := TypeClassOf(r.Type)
-		f := ResourceFacts{Address: r.Address, Type: r.Type, PreviousAddress: r.PreviousAddress, Class: class, Tags: ix.tags(r)}
+		f := ResourceFacts{Address: r.Address, Type: r.Type, PreviousAddress: r.PreviousAddress, Class: class, Tags: ix.tags(r), ResourcePolicy: ix.resourcePolicy(r)}
 		if class == ClassModeled {
 			f.Network = ix.network(r)
 			f.IAM = ix.iam(r)
@@ -158,7 +158,7 @@ func (ix index) ref(r Resource, attr string, types []string, idAttr string) Ref 
 	from := ix.from(r, attr)
 	if UnknownAt(r, attr) {
 		if got, ok := ix.configured(r, attr, types, idAttr); ok && len(got) == 1 {
-			return Ref{Status: StatusKnown, Address: got[0], From: from}
+			return Ref{Status: StatusKnown, Address: got[0], From: from, Configured: true}
 		}
 		return Ref{Status: StatusUnknown, From: from}
 	}
@@ -190,7 +190,7 @@ func (ix index) refs(r Resource, attr string, types []string, idAttr string) Ref
 	u := r.AfterUnknown[attr]
 	if u == true {
 		if got, ok := ix.configured(r, attr, types, idAttr); ok {
-			return Refs{Status: StatusKnown, Addresses: got, From: from}
+			return Refs{Status: StatusKnown, Addresses: got, From: from, Configured: true}
 		}
 		return Refs{Status: StatusUnknown, From: from}
 	}
@@ -344,9 +344,31 @@ func ports(m map[string]any, um any, proto Text, fromAttr, toAttr string, from P
 	return Ports{Status: StatusKnown, Low: f, High: t, From: from}
 }
 
+// resourcePolicies lists the types of the table whose resource policy may
+// grant an identity rights (finding 1 of the review of P2b).
+var resourcePolicies = map[string]string{"aws_kms_key": "policy"}
+
+func (ix index) resourcePolicy(r Resource) Text {
+	attr, ok := resourcePolicies[r.Type]
+	if !ok {
+		return Text{Status: StatusAbsent, From: ix.from(r, "")}
+	}
+	t := Text{Status: StatusAbsent, From: ix.from(r, attr)}
+	switch v := r.After[attr]; {
+	case UnknownAt(r, attr):
+		t.Status = StatusUnknown
+	case v != nil && v != "":
+		t.Status = StatusKnown
+	}
+	return t
+}
+
+// tags reads the effective tags (tags_all); the tags written in the resource
+// only when the plan has no tags_all at all. Effective tags unknown at plan
+// time are unknown, never those written (finding 2 of the review of P2b).
 func (ix index) tags(r Resource) Tags {
 	attr := "tags_all"
-	if _, ok := r.After[attr].(map[string]any); !ok || UnknownAt(r, attr) {
+	if _, ok := r.After[attr].(map[string]any); !ok && !UnknownAt(r, attr) {
 		attr = "tags"
 	}
 	from := ix.from(r, attr)

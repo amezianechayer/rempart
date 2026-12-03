@@ -48,6 +48,17 @@ const (
 	// AssumptionAssociations: an association managed outside the plan is not
 	// seen (second pass of the review of M3P P2a; the observed state, M5).
 	AssumptionAssociations = "route table associations: those of the plan only"
+	// Review of M3P P2b (T230 to T232).
+	// AssumptionConfiguredReferences: a value unknown at plan time read from
+	// the configuration (R or R.<identifier> only) is that of R; a Deny bound
+	// this way is read absent all the same.
+	AssumptionConfiguredReferences = "references read from the configuration keep the value of the resource they name"
+	// AssumptionDenyApplied: a Deny of the plan is in force with the Allow it
+	// covers (apply is not atomic; the authorization of P4 decides).
+	AssumptionDenyApplied = "IAM Deny statements of the plan are applied with the plan"
+	// AssumptionIdentityRights: the rights of an identity are those the plan
+	// shows (policies, attachments, groups managed elsewhere are not seen).
+	AssumptionIdentityRights = "IAM identity rights: those the plan shows"
 )
 
 // Fixed reasons of a status other than VERIFIED and VIOLATED.
@@ -142,7 +153,7 @@ type InvariantResult struct {
 
 // ModelCompilerVersion identifies the fact tables and encoding templates
 // fingerprinted by TestModelCompilerVersion (ADR 0017 D7).
-const ModelCompilerVersion = "rempart-formal/1"
+const ModelCompilerVersion = "rempart-formal/2"
 
 // Report is the result of a verification.
 type Report struct {
@@ -271,7 +282,10 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 	n, nerr := LowerNetwork(candidate)
 	r := Report{
 		Status: StatusVerified, ModelCompilerVersion: ModelCompilerVersion, InvariantSetSHA256: set.SHA256(), Solver: e.solver.Info(),
-		Assumptions: []string{AssumptionPriorState, AssumptionPivot, AssumptionAssociations}, Coverage: n.Coverage,
+		Assumptions: []string{
+			AssumptionPriorState, AssumptionPivot, AssumptionAssociations,
+			AssumptionConfiguredReferences, AssumptionDenyApplied, AssumptionIdentityRights,
+		}, Coverage: n.Coverage,
 		Invariants: []InvariantResult{}, Obligations: []Obligation{},
 	}
 	cs := compileAll(set, prior, candidate, n, nerr, e.iamMutation)

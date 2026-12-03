@@ -70,10 +70,21 @@ func mergeCoverage(base *Coverage, other Coverage) {
 
 // A binding either certainly addresses the target, certainly addresses another
 // identity, or may address the target. An uncertain Deny never removes a word.
+// A binding read from the configuration (a value unknown at plan time) may
+// transform the reference: its Deny statements are uncertain (denyFree,
+// T230), its Allow statements follow the stated assumption.
 type iamBinding struct {
-	doc    plan.IAMDocument
-	active bool
-	free   []Atom
+	doc      plan.IAMDocument
+	active   bool
+	free     []Atom
+	denyFree []Atom
+}
+
+func configuredAtom(from plan.Provenance, configured bool) []Atom {
+	if !configured {
+		return nil
+	}
+	return []Atom{iamUnknown(from, "IAM binding read from the configuration")}
 }
 
 func iamUnknown(p plan.Provenance, meaning string) Atom {
@@ -82,7 +93,7 @@ func iamUnknown(p plan.Provenance, meaning string) Atom {
 
 func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFacts, rs []plan.ResourceFacts, index map[string]plan.ResourceFacts) []iamBinding {
 	var out []iamBinding
-	add := func(docs []plan.IAMDocument, active bool, free []Atom) {
+	add := func(docs []plan.IAMDocument, active bool, free, denyFree []Atom) {
 		for _, d := range docs {
 			if !d.Status.Known() {
 				if active {
@@ -90,7 +101,7 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 				}
 				continue
 			}
-			out = append(out, iamBinding{doc: d, active: active, free: free})
+			out = append(out, iamBinding{doc: d, active: active, free: free, denyFree: denyFree})
 		}
 	}
 	if target.IAM == nil {
@@ -98,7 +109,7 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 		return nil
 	}
 	if inv.Kind == KindTrustClosed {
-		add([]plan.IAMDocument{target.IAM.Trust}, true, nil)
+		add([]plan.IAMDocument{target.IAM.Trust}, true, nil, nil)
 		return out
 	}
 	boundary := target.IAM.Boundary
@@ -108,6 +119,10 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 	for _, r := range rs {
 		f := r.IAM
 		if f == nil {
+			if r.ResourcePolicy.Status != plan.StatusAbsent {
+				// A resource policy may grant the identity (T228).
+				m.gap(t, r.Address, "resource policy outside the model", true)
+			}
 			class, listed := plan.TypeClassOf(r.Type)
 			if !listed || strings.HasPrefix(r.Type, "aws_iam_") && class == plan.ClassUnsupportedRestrictive {
 				m.gap(t, r.Address, "unmodeled restrictive IAM resource", false)
@@ -120,11 +135,11 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 		switch r.Type {
 		case "aws_iam_role", "aws_iam_user":
 			active := target.Address == r.Address
-			add(f.Documents, active, nil)
+			add(f.Documents, active, nil, nil)
 			for _, addr := range f.Managed.Addresses {
 				p := index[addr]
 				if p.IAM != nil {
-					add(p.IAM.Documents, active, nil)
+					add(p.IAM.Documents, active, nil, configuredAtom(f.Managed.From, f.Managed.Configured))
 				} else if active {
 					m.gap(t, r.Address, "managed policy missing", true)
 				}
@@ -143,15 +158,16 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 				active = true
 				free = []Atom{iamUnknown(f.Principal.From, "IAM policy attachment target")}
 			}
+			denyFree := configuredAtom(f.Principal.From, f.Principal.Configured)
 			if strings.HasSuffix(r.Type, "_attachment") {
 				p := index[f.Policy.Address]
 				if f.Policy.Status.Known() && p.IAM != nil {
-					add(p.IAM.Documents, active, free)
+					add(p.IAM.Documents, active, free, slices.Concat(denyFree, configuredAtom(f.Policy.From, f.Policy.Configured)))
 				} else if active {
 					m.gap(t, r.Address, "managed policy outside the snapshot", true)
 				}
 			} else {
-				add(f.Documents, active, free)
+				add(f.Documents, active, free, denyFree)
 			}
 		}
 	}
@@ -270,8 +286,8 @@ func (m *iamModel) lowerTarget(t *iamTarget, inv Invariant, bs []iamBinding, sco
 		}
 		for _, s := range b.doc.Statements {
 			if s.Effect == "Deny" && !s.HasCondition {
-				if len(b.free) > 0 {
-					uncertain = append(uncertain, uncertainDeny{permission(s), b.free})
+				if free := slices.Concat(b.free, b.denyFree); len(free) > 0 {
+					uncertain = append(uncertain, uncertainDeny{permission(s), free})
 				} else {
 					denies = append(denies, permission(s))
 				}
