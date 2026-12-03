@@ -119,8 +119,9 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 	for _, r := range rs {
 		f := r.IAM
 		if f == nil {
-			if r.ResourcePolicy.Status != plan.StatusAbsent {
-				// A resource policy may grant the identity (T228).
+			if r.ResourcePolicy.Status != plan.StatusAbsent && kmsActions(inv) {
+				// A key policy may grant the identity the kms actions of the
+				// invariant (T228), only those (T237).
 				m.gap(t, r.Address, "resource policy outside the model", true)
 			}
 			class, listed := plan.TypeClassOf(r.Type)
@@ -172,6 +173,13 @@ func (m *iamModel) bindings(t *iamTarget, inv Invariant, target plan.ResourceFac
 		}
 	}
 	return out
+}
+
+// kmsActions reports whether an action of the invariant is a kms action; a
+// bound reached is read as yes.
+func kmsActions(inv Invariant) bool {
+	w, err := iam.ActionWitness(inv.Params.Actions, iam.Patterns{Globs: []string{"kms:*"}}, nil)
+	return err != nil || w != ""
 }
 
 func patterns(positive, negative []string) iam.Patterns {

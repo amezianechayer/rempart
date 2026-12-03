@@ -148,3 +148,70 @@ func TestIAMAssumptionsStated(t *testing.T) {
 		}
 	}
 }
+
+// Second pass of the review of P2b.
+
+// TestPartialManagedListDenyNeverRemovesAllow (finding 1, T234): an unknown
+// element of managed_policy_arns matched by the configuration is a binding
+// read from the configuration: its Deny is read absent.
+func TestPartialManagedListDenyNeverRemovesAllow(t *testing.T) {
+	keepARN := "arn:aws:iam::123456789012:policy/keep"
+	keepVals := map[string]any{"name": "keep", "arn": keepARN, "id": keepARN, "policy": `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`}
+	keep := map[string]any{
+		"address": "aws_iam_policy.keep", "mode": "managed", "type": "aws_iam_policy", "name": "keep",
+		"provider_name": "registry.opentofu.org/hashicorp/aws",
+		"change":        map[string]any{"actions": []string{"no-op"}, "before": keepVals, "after": keepVals, "after_unknown": map[string]any{}},
+	}
+	deny := p2bChange("aws_iam_policy.d", "aws_iam_policy", "d", map[string]any{"name": "d", "policy": p2bDenyAll}, map[string]any{"arn": true, "id": true})
+	ro := p2bRole("actor", map[string]any{
+		"inline_policy":       []any{map[string]any{"name": "x", "policy": p2bAllowAll}},
+		"managed_policy_arns": []any{keepARN, nil},
+	}, map[string]any{"managed_policy_arns": []any{false, true}})
+	m := map[string]any{
+		"format_version": "1.2", "terraform_version": "1.10.0",
+		"prior_state": map[string]any{"format_version": "1.0", "terraform_version": "1.10.0", "values": map[string]any{"root_module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_iam_policy.keep", "mode": "managed", "type": "aws_iam_policy", "name": "keep", "provider_name": "registry.opentofu.org/hashicorp/aws", "schema_version": 0, "sensitive_values": map[string]any{}, "values": keepVals},
+		}}}},
+		"resource_changes": []any{keep, deny, ro},
+		"configuration": map[string]any{"root_module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_iam_role.actor", "expressions": map[string]any{
+				"name":                map[string]any{"constant_value": "actor"},
+				"managed_policy_arns": map[string]any{"references": []any{"aws_iam_policy.keep.arn", "aws_iam_policy.keep", "aws_iam_policy.d.arn", "aws_iam_policy.d"}},
+			}},
+		}}},
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := plan.Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	set, err := LoadInvariants([]byte(`{"schema_version":"1","tenant_id":"acme","invariants":[` + p2bInvKMS + `]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(realSolver(t), testLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Verify(t.Context(), p, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Status != StatusViolated {
+		t.Errorf("report %s %+v, want VIOLATED", r.Status, r.Invariants)
+	}
+}
+
+// TestKMSKeyGapOnlyForKMSActions (low finding, T237): a key policy is a gap
+// only for the invariants whose actions meet kms:*.
+func TestKMSKeyGapOnlyForKMSActions(t *testing.T) {
+	key := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":"kms:*","Resource":"*"}]}`
+	r := p2bVerify(t, p2bInvTag, nil, p2bRole("actor", map[string]any{"tags": map[string]any{"tier": "admin"}, "tags_all": map[string]any{"tier": "admin"}}, nil),
+		p2bChange("aws_kms_key.k", "aws_kms_key", "k", map[string]any{"policy": key}, nil))
+	if r.Status != StatusVerified {
+		t.Errorf("report %s, coverage %+v; want VERIFIED for iam:PassRole beside a key", r.Status, r.Coverage)
+	}
+}

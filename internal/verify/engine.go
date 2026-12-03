@@ -50,9 +50,11 @@ const (
 	AssumptionAssociations = "route table associations: those of the plan only"
 	// Review of M3P P2b (T230 to T232).
 	// AssumptionConfiguredReferences: a value unknown at plan time read from
-	// the configuration (R or R.<identifier> only) is that of R; a Deny bound
-	// this way is read absent all the same.
-	AssumptionConfiguredReferences = "references read from the configuration keep the value of the resource they name"
+	// the configuration (R or R.<identifier> only) is that of R: the static
+	// guard admits only a literal or a bare reference in these attributes
+	// (checkConfiguredReferences), the plan being produced by Rempart from a
+	// root it accepted (D2). A Deny bound this way is read absent all the same.
+	AssumptionConfiguredReferences = "references read from the configuration: bare references of a root accepted by the static guard"
 	// AssumptionDenyApplied: a Deny of the plan is in force with the Allow it
 	// covers (apply is not atomic; the authorization of P4 decides).
 	AssumptionDenyApplied = "IAM Deny statements of the plan are applied with the plan"

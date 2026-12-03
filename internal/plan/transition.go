@@ -220,13 +220,16 @@ func (ix index) refs(r Resource, attr string, types []string, idAttr string) Ref
 			status = StatusUnknown
 		}
 	}
+	configured := false
 	if unknown > 0 {
 		cfg, ok := ix.configured(r, attr, types, idAttr)
 		rest := slices.DeleteFunc(slices.Clone(cfg), func(a string) bool { return slices.Contains(got, a) })
 		if !ok || len(rest) != unknown {
 			status = StatusUnknown
 		} else {
-			got = append(got, rest...)
+			// Elements matched by the configuration (second pass of the
+			// review of P2b, T234).
+			got, configured = append(got, rest...), true
 		}
 	}
 	slices.Sort(got)
@@ -234,7 +237,7 @@ func (ix index) refs(r Resource, attr string, types []string, idAttr string) Ref
 	if status == StatusKnown && len(got) == 0 {
 		return Refs{Status: StatusAbsent, From: from}
 	}
-	return Refs{Status: status, Addresses: got, From: from}
+	return Refs{Status: status, Addresses: got, From: from, Configured: configured}
 }
 
 func (ix index) boolean(r Resource, attr string) Bool {

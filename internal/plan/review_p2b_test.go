@@ -117,3 +117,22 @@ func TestKMSKeyPolicyFact(t *testing.T) {
 		t.Errorf("role resource policy %+v, want absent", f.ResourcePolicy)
 	}
 }
+
+// TestPartialConfiguredListMarked (second pass, finding 1, T234): unknown
+// elements of a list matched by the configuration mark the list Configured.
+func TestPartialConfiguredListMarked(t *testing.T) {
+	keepARN := "arn:aws:iam::123456789012:policy/keep"
+	keep := createChange("aws_iam_policy.keep", "aws_iam_policy", "keep", map[string]any{"name": "keep", "arn": keepARN}, nil)
+	d := createChange("aws_iam_policy.d", "aws_iam_policy", "d", map[string]any{"name": "d"}, map[string]any{"arn": true, "id": true})
+	role := createChange("aws_iam_role.actor", "aws_iam_role", "actor", map[string]any{"name": "actor", "managed_policy_arns": []any{keepARN, nil}},
+		map[string]any{"managed_policy_arns": []any{false, true}})
+	cfg := map[string]any{"root_module": map[string]any{"resources": []any{
+		map[string]any{"address": "aws_iam_role.actor", "expressions": map[string]any{
+			"managed_policy_arns": map[string]any{"references": []any{"aws_iam_policy.keep.arn", "aws_iam_policy.keep", "aws_iam_policy.d.arn", "aws_iam_policy.d"}},
+		}},
+	}}}
+	f, _ := factsOf(candidateOf(t, createPlan(cfg, keep, d, role)), "aws_iam_role.actor")
+	if f.IAM == nil || f.IAM.Managed.Status != StatusKnown || len(f.IAM.Managed.Addresses) != 2 || !f.IAM.Managed.Configured {
+		t.Errorf("managed %+v, want both policies, read from the configuration", f.IAM)
+	}
+}

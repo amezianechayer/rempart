@@ -669,6 +669,62 @@ func (g *gate) checkNodeGroupTemplate(e entry, b *hclsyntax.Block, address strin
 	}
 }
 
+// configuredAttributes are the attributes the formal model may read from
+// the configuration when their value is unknown at plan time
+// (internal/plan, configured): network references and IAM bindings.
+var configuredAttributes = []string{
+	"db_subnet_group_name", "default_route_table_id", "gateway_id", "instance", "main_route_table_id",
+	"managed_policy_arns", "policy_arn", "referenced_security_group_id", "role", "route_table_id",
+	"security_group_id", "security_groups", "source_security_group_id", "subnet_id", "subnet_ids",
+	"user", "vpc_id", "vpc_security_group_ids",
+}
+
+// checkConfiguredReferences is the change of approach of the second pass of
+// the review of M3P P2b (T230, T234, T235): an attribute the formal model
+// may read from the configuration holds a literal, a bare reference (also
+// wrapped in "${...}" or splatted), or a list of these; never an expression
+// that transforms the reference (function, interpolation with other text,
+// conditional, for), so a value read from the configuration is the value of
+// the resource named.
+func (g *gate) checkConfiguredReferences(e entry, b *hclsyntax.Block, address string) {
+	for _, a := range sortedAttributes(b.Body) {
+		if !slices.Contains(configuredAttributes, a.Name) {
+			continue
+		}
+		ok := bareReference(a.Expr)
+		if t, isTuple := a.Expr.(*hclsyntax.TupleConsExpr); isTuple {
+			ok = !slices.ContainsFunc(t.Exprs, func(x hclsyntax.Expression) bool { return !bareReference(x) })
+		}
+		if !ok {
+			g.add(CodeStaticAttribute, e.path, a.NameRange.Start.Line, address, "reference read by the formal model outside a literal or a bare reference")
+		}
+	}
+}
+
+// bareReference reports whether expr is a literal or a reference written
+// bare: a traversal, the same wrapped in "${...}", or its splat.
+func bareReference(expr hclsyntax.Expression) bool {
+	if len(expr.Variables()) == 0 {
+		return true
+	}
+	switch x := expr.(type) {
+	case *hclsyntax.ScopeTraversalExpr:
+		return true
+	case *hclsyntax.TemplateWrapExpr:
+		_, ok := x.Wrapped.(*hclsyntax.ScopeTraversalExpr)
+		return ok
+	case *hclsyntax.SplatExpr:
+		_, okSrc := x.Source.(*hclsyntax.ScopeTraversalExpr)
+		each, okEach := x.Each.(*hclsyntax.RelativeTraversalExpr)
+		if !okSrc || !okEach {
+			return false
+		}
+		_, okAnon := each.Source.(*hclsyntax.AnonSymbolExpr)
+		return okAnon
+	}
+	return false
+}
+
 // templateTraversal reads aws_launch_template.<n>.<attr> written bare and
 // returns <n>.
 func templateTraversal(expr hclsyntax.Expression, attr string) (string, bool) {
@@ -720,6 +776,9 @@ func (g *gate) checkTopBlock(e entry, b *hclsyntax.Block) {
 			g.checkRuleGroup(e, b, address)
 			if b.Labels[0] == "aws_eks_node_group" {
 				g.checkNodeGroupTemplate(e, b, address)
+			}
+			if strings.HasPrefix(b.Labels[0], "aws_") {
+				g.checkConfiguredReferences(e, b, address)
 			}
 		}
 		for _, nb := range b.Body.Blocks {

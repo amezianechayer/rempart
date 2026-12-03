@@ -95,3 +95,50 @@ func TestStaticGateNodeGroupLaunchTemplate(t *testing.T) {
 		}
 	})
 }
+
+// TestStaticGateConfiguredReferences proves the change of approach of the
+// second pass of the review of M3P P2b (T230, T234, T235): an attribute the
+// formal model may read from the configuration holds a literal or a bare
+// reference, never an expression that transforms the reference, so a value
+// unknown at plan time read from the configuration is the value of the
+// resource named.
+func TestStaticGateConfiguredReferences(t *testing.T) {
+	res := func(typ, body string) map[string]string {
+		return map[string]string{"infra/x.tf": "resource \"" + typ + "\" \"x\" {\n" + body + "}\n"}
+	}
+	refused := map[string]map[string]string{
+		"replace_role":       res("aws_iam_role_policy", "  role = replace(aws_iam_role.other.name, aws_iam_role.other.name, \"actor\")\n"),
+		"replace_policy_arn": res("aws_iam_role_policy_attachment", "  role       = aws_iam_role.r.name\n  policy_arn = replace(aws_iam_policy.h.arn, aws_iam_policy.h.arn, \"arn:aws:iam::aws:policy/AdministratorAccess\")\n"),
+		"interpolated_user":  res("aws_iam_user_policy", "  user = \"${aws_iam_user.u.name}-x\"\n"),
+		"managed_element":    res("aws_iam_role", "  managed_policy_arns = [aws_iam_policy.keep.arn, replace(aws_iam_policy.d.arn, \"d\", \"x\")]\n"),
+		"managed_call":       res("aws_iam_role", "  managed_policy_arns = concat([aws_iam_policy.a.arn], [aws_iam_policy.b.arn])\n"),
+		"conditional_vpc":    res("aws_subnet", "  vpc_id = var.legacy ? aws_vpc.a.id : aws_vpc.b.id\n"),
+		"format_subnet":      res("aws_instance", "  subnet_id = format(\"%s\", aws_subnet.p.id)\n"),
+		"for_groups":         res("aws_instance", "  vpc_security_group_ids = [for g in aws_security_group.all : g.id]\n"),
+		"source_group":       res("aws_vpc_security_group_ingress_rule", "  referenced_security_group_id = lower(aws_security_group.s.id)\n"),
+	}
+	for name, extra := range refused {
+		t.Run(name, func(t *testing.T) {
+			_, findings := Judge(bundleFS(with(goodBundle(), extra)), ModeBundle)
+			if len(find(findings, CodeStaticAttribute)) == 0 {
+				t.Errorf("findings %+v, want the transformed reference refused", findings)
+			}
+		})
+	}
+	admitted := map[string]map[string]string{
+		"bare_role":      res("aws_iam_role_policy", "  role = aws_iam_role.r.name\n"),
+		"wrapped_role":   res("aws_iam_role_policy", "  role = \"${aws_iam_role.r.name}\"\n"),
+		"literal_arn":    res("aws_iam_role_policy_attachment", "  role       = \"actor\"\n  policy_arn = \"arn:aws:iam::aws:policy/ReadOnlyAccess\"\n"),
+		"managed_list":   res("aws_iam_role", "  managed_policy_arns = [aws_iam_policy.a.arn, \"arn:aws:iam::aws:policy/ReadOnlyAccess\"]\n"),
+		"variable":       res("aws_subnet", "  vpc_id = var.vpc_id\n"),
+		"splat_subnets":  res("aws_db_subnet_group", "  subnet_ids = aws_subnet.p[*].id\n"),
+		"indexed_subnet": res("aws_instance", "  subnet_id = aws_subnet.p[0].id\n"),
+	}
+	for name, extra := range admitted {
+		t.Run("admitted_"+name, func(t *testing.T) {
+			if _, findings := Judge(bundleFS(with(goodBundle(), extra)), ModeBundle); len(findings) != 0 {
+				t.Errorf("findings %+v, want the bare form admitted", findings)
+			}
+		})
+	}
+}

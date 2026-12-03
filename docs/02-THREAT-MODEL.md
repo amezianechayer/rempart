@@ -220,8 +220,12 @@ Utilisateur ↔ API ; plan de contrôle ↔ fournisseur LLM ; plan de contrôle 
 | T231 | Deny introduit dans le même plan que l'Allow qu'il neutralise : fenêtre d'application ou échec partiel | E | Hypothèse affichée `AssumptionDenyApplied` ; lecture plus stricte (Deny nouveau lu absent) soumise à l'humain | `TestIAMAssumptionsStated` |
 | T232 | Droits d'une identité existante gérés hors du plan (politiques et groupes d'un utilisateur, rôle sans attributs rafraîchis) invisibles | E | Hypothèse affichée `AssumptionIdentityRights` jusqu'à l'état observé (M5) | `TestIAMAssumptionsStated` |
 | T233 | Résolution IAM par nom qui ignore l'alias du fournisseur | T | Atténuée par la garde statique (aucun identifiant par alias, `internal/validate/static.go`) ; obligation (jz) étendue à l'IAM | obligation (jz) |
+| T234 | Liste de références partiellement inconnue complétée par la configuration sans marque : Deny supposé appliqué (variante de T230) | T, E | Liste complétée par la configuration marquée `Configured` ; ses Deny lus absents | `TestPartialConfiguredListMarked`, `TestPartialManagedListDenyNeverRemovesAllow` |
+| T235 | Allow lié à une autre identité ou politique par une expression qui transforme la référence (fonction admise, interpolation) : faux `VERIFIED` sous une hypothèse que contrôle l'auteur du plan | T, E | **Changement d'approche** : la garde statique n'admet, dans les attributs que le modèle lit par la configuration, qu'un littéral ou une référence nue (enveloppée `${...}` ou en splat), ou une liste de ces formes (`checkConfiguredReferences`) ; le plan vient d'une racine acceptée par la garde (D2) | `TestStaticGateConfiguredReferences` |
+| T236 | Hypothèse affichée sans condition dans tous les rapports : aucun signal pour l'humain | R | Obligation (kf) [P3] : n'afficher une hypothèse que lorsqu'elle sert, codes dans la liste fermée du RPA | obligation (kf) |
+| T237 | Écart global systématique (clé KMS) qui rend les invariants IAM durablement `UNSUPPORTED` et pousse à les affaiblir | D | Écart d'une politique de clé limité aux invariants dont les actions recoupent `kms:*` | `TestKMSKeyGapOnlyForKMSActions` |
 
-T228 à T233 insérées le 2026-12-03 sur la revue sécurité de M3P P2b (verdict BLOCK, trois hauts corrigés).
+T228 à T233 insérées le 2026-12-03 sur la revue sécurité de M3P P2b (verdict BLOCK, trois hauts corrigés) ; T234 à T237 sur sa seconde passe (verdict BLOCK, deux hauts corrigés, dont un par changement d'approche).
 
 T224 à T227 insérées le 2026-12-02 sur la seconde passe de revue de M3P P2a (verdict BLOCK, trois hauts corrigés).
 
