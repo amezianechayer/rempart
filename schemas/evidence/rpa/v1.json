@@ -1,0 +1,434 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://rempart.invalid/schemas/evidence/rpa/v1.json",
+ "title": "Rempart Proof Artifact v1 (ADR 0017 D9)",
+ "description": "Signed verification attestation. Not a mathematical proof nor an independently checkable certificate: proof_certificate stays null in M3P (T214).",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "proof_id",
+  "schema_version",
+  "evidence_type",
+  "tenant_id",
+  "cloud_account_id",
+  "change_id",
+  "principal_id",
+  "plan_sha256",
+  "plan_json_sha256",
+  "prior_state_sha256",
+  "candidate_state_sha256",
+  "invariant_set_sha256",
+  "obligations_sha256",
+  "model_compiler_version",
+  "solver",
+  "results",
+  "aggregate",
+  "decision_hint",
+  "coverage",
+  "assumptions",
+  "unsupported",
+  "issued_at",
+  "expires_at",
+  "nonce",
+  "proof_certificate",
+  "signature"
+ ],
+ "properties": {
+  "proof_id": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+  },
+  "schema_version": {
+   "const": "1"
+  },
+  "evidence_type": {
+   "const": "signed_verification_attestation"
+  },
+  "tenant_id": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+  },
+  "cloud_account_id": {
+   "type": "string",
+   "pattern": "^[0-9]{12}$"
+  },
+  "change_id": {
+   "$ref": "#/$defs/identifier"
+  },
+  "principal_id": {
+   "$ref": "#/$defs/identifier"
+  },
+  "agent_id": {
+   "$ref": "#/$defs/identifier"
+  },
+  "plan_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "plan_json_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "prior_state_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "candidate_state_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "invariant_set_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "obligations_sha256": {
+   "$ref": "#/$defs/sha256"
+  },
+  "model_compiler_version": {
+   "type": "string",
+   "pattern": "^rempart-formal/[1-9][0-9]{0,5}$"
+  },
+  "solver": {
+   "$ref": "#/$defs/solver"
+  },
+  "results": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/result"
+   },
+   "maxItems": 256
+  },
+  "aggregate": {
+   "$ref": "#/$defs/status"
+  },
+  "decision_hint": {
+   "enum": [
+    "verified",
+    "remediation",
+    "refused"
+   ]
+  },
+  "coverage": {
+   "$ref": "#/$defs/coverage"
+  },
+  "assumptions": {
+   "type": "array",
+   "items": {
+    "enum": [
+     "prior_state",
+     "pivot",
+     "associations",
+     "configured_references",
+     "deny_applied",
+     "identity_rights"
+    ]
+   },
+   "maxItems": 16,
+   "uniqueItems": true
+  },
+  "unsupported": {
+   "type": "array",
+   "items": {
+    "$ref": "#/$defs/unsupported"
+   },
+   "maxItems": 256
+  },
+  "issued_at": {
+   "$ref": "#/$defs/timestamp"
+  },
+  "expires_at": {
+   "$ref": "#/$defs/timestamp"
+  },
+  "nonce": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_-]{43}$"
+  },
+  "proof_certificate": {
+   "type": "null"
+  },
+  "signature": {
+   "$ref": "#/$defs/signature"
+  }
+ },
+ "$defs": {
+  "sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "identifier": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$"
+  },
+  "address": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_.\\[\\]\"-]{1,512}$"
+  },
+  "code": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9_]{0,63}$"
+  },
+  "status": {
+   "enum": [
+    "VERIFIED",
+    "VIOLATED",
+    "UNKNOWN",
+    "UNSUPPORTED",
+    "TIMEOUT",
+    "ERROR"
+   ]
+  },
+  "timestamp": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+   "maxLength": 20
+  },
+  "invariant_id": {
+   "type": "string",
+   "pattern": "^INV-[A-Z0-9]{2,12}-[0-9]{3}$"
+  },
+  "solver": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "version",
+    "sha256"
+   ],
+   "properties": {
+    "name": {
+     "enum": [
+      "z3"
+     ]
+    },
+    "version": {
+     "type": "string",
+     "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$"
+    },
+    "sha256": {
+     "$ref": "#/$defs/sha256"
+    }
+   }
+  },
+  "fact": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "address",
+    "attribute",
+    "side"
+   ],
+   "properties": {
+    "address": {
+     "$ref": "#/$defs/address"
+    },
+    "attribute": {
+     "type": "string",
+     "pattern": "^([a-z_][a-z0-9_]{0,63}(\\[[0-9]{1,4}\\](\\.[a-z_][a-z0-9_]{0,63})?)?)?$",
+     "maxLength": 160
+    },
+    "side": {
+     "enum": [
+      "prior",
+      "candidate"
+     ]
+    }
+   }
+  },
+  "counterexample": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "path",
+    "facts",
+    "uses_unknown",
+    "unknowns"
+   ],
+   "properties": {
+    "path": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/address"
+     },
+     "maxItems": 33
+    },
+    "facts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/fact"
+     },
+     "maxItems": 512
+    },
+    "uses_unknown": {
+     "type": "boolean"
+    },
+    "unknowns": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/fact"
+     },
+     "maxItems": 512
+    },
+    "policy": {
+     "$ref": "#/$defs/address"
+    },
+    "statement_index": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1000
+    },
+    "action": {
+     "type": "string",
+     "pattern": "^[a-z0-9-]{1,32}:[A-Za-z0-9*?]{1,128}$"
+    }
+   }
+  },
+  "target": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "address",
+    "status"
+   ],
+   "properties": {
+    "address": {
+     "$ref": "#/$defs/address"
+    },
+    "status": {
+     "$ref": "#/$defs/status"
+    },
+    "counterexample": {
+     "$ref": "#/$defs/counterexample"
+    }
+   }
+  },
+  "result": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "invariant_id",
+    "invariant_version",
+    "status",
+    "duration_ms",
+    "targets"
+   ],
+   "properties": {
+    "invariant_id": {
+     "$ref": "#/$defs/invariant_id"
+    },
+    "invariant_version": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1000000
+    },
+    "status": {
+     "$ref": "#/$defs/status"
+    },
+    "reason": {
+     "$ref": "#/$defs/code"
+    },
+    "duration_ms": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 86400000
+    },
+    "targets": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/target"
+     },
+     "maxItems": 1024
+    }
+   }
+  },
+  "gap": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "address",
+    "reason"
+   ],
+   "properties": {
+    "address": {
+     "$ref": "#/$defs/address"
+    },
+    "reason": {
+     "$ref": "#/$defs/code"
+    }
+   }
+  },
+  "coverage": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "modeled",
+    "irrelevant",
+    "additive",
+    "restrictive"
+   ],
+   "properties": {
+    "modeled": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/address"
+     },
+     "maxItems": 10000
+    },
+    "irrelevant": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/address"
+     },
+     "maxItems": 10000
+    },
+    "additive": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/gap"
+     },
+     "maxItems": 10000
+    },
+    "restrictive": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/gap"
+     },
+     "maxItems": 10000
+    }
+   }
+  },
+  "unsupported": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "invariant_id",
+    "reason"
+   ],
+   "properties": {
+    "invariant_id": {
+     "$ref": "#/$defs/invariant_id"
+    },
+    "reason": {
+     "$ref": "#/$defs/code"
+    }
+   }
+  },
+  "signature": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "alg",
+    "key_id",
+    "value"
+   ],
+   "properties": {
+    "alg": {
+     "const": "ed25519"
+    },
+    "key_id": {
+     "type": "string",
+     "pattern": "^(rempart-rpa-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:v[1-9][0-9]{0,5}|ephemeral-[0-9a-f]{16})$",
+     "maxLength": 64
+    },
+    "value": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_-]{86}$"
+    }
+   }
+  }
+ }
+}
