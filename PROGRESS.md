@@ -2,6 +2,12 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P2 close, revues de P2b (Claude Code)
+
+- Vérification de P2b avec isolation : `REMPART_REQUIRE_SANDBOX=1 go test -p 1 -tags=integration ./internal/verify/... -count=1` rc=0 ; critères P2 : C1 14, C2 12, C3 rc=0, C4 rc=0 (`opa-test` 226/226), C5 rc=0, C6 true, C7 0, C8 rc=0.
+- Revue sécurité : passes 1 à 4 BLOCK (hauts T228 à T230, T234, T235, T238, T240), corrigées en tests puis impl (`0324ce5`, `cc3e4a0`, `a522524`, `23ee88a`) ; passe 5 PASS.
+- Après chaque correctif : `make -f Makefile verify-quick` rc=0. `isolation setup step q` vu trois fois (`TestSMTAgreesWithReach`, `TestZ3RealSat`), vert à chaque relance, obligation (ke).
+
 ## 2026-12-03 : P2b, version du compilateur
 
 - `TestModelCompilerVersion` rouge sur `undefined: ModelCompilerVersion`, puis vert avec `go test ./internal/verify -run '^TestModelCompilerVersion$' -count=1`. `golangci-lint run ./internal/verify/...` : `0 issues.`.

@@ -6,7 +6,7 @@
 > - `prompts/Mx.md` : critères de chaque jalon ;
 > - ADR 0017 : M3P.
 >
-> État au 2026-12-02.
+> État au 2026-12-03.
 
 ## Terminé
 
@@ -19,6 +19,8 @@
 | M3-T02 et T02b | Toolchain IaC verrouillée et vérifiée (`scripts/iac-tools.lock.json`), exécution confinée sous isolation (`internal/validate/toolexec`, ADR 0015) | idem |
 | M3-T03 (T03a, T03c, T03b) | Chaîne `internal/validate` : garde statique, scanners (Checkov isolé, ADR 0016), plan hors ligne, décodeur `internal/plan`, `IaCInput`, pack `policies/iac` (11 contrôles), `rempart check` | Revue PASS (4e passe), acceptation PASS |
 | M3P P0 | Audit, recherche, ADR 0017 (proposé), roadmap v3 | `docs/audit/`, `docs/research/`, `docs/decisions/0017-*.md`, `docs/plans/ROADMAP-v3.md` |
+| M3P P1 | Z3 verrouillé, exécuté sous isolation, `internal/verify/smt` | Revue PASS, acceptation PASS |
+| M3P P2 | Modèle formel : transition, faits typés, invariants, réseau (concordance `reach`), IAM par automates, statuts, scénarios 1 à 5, 13, 14 | Revue PASS (5e passe), critères verts, `docs/architecture/FORMAL_MODEL.md` |
 
 ## En cours ou bloqué
 
@@ -33,7 +35,7 @@
 
 | Jalon | Contenu |
 |---|---|
-| **M3P P1 à P7** | Z3 dans le verrou et `internal/verify/smt` ; modèle formel (invariants, transition, anti-vacuité, concordance avec `reach`) ; attestation RPA signée et vérificateur ; autorisation (modes, usage unique, break-glass) ; exécuteur de confiance (adaptateur factice) ; CLI et `make pci-demo` ; MCP minimal retiré par décision humaine du 2026-12-02 (P7 non faite) |
+| **M3P P3 à P6** | Attestation RPA signée et vérificateur ; autorisation (modes, usage unique, break-glass) ; exécuteur de confiance (adaptateur factice) ; CLI et `make pci-demo` ; MCP minimal retiré par décision humaine du 2026-12-02 (P7 non faite) |
 | M3-T04 à T09 | Modules OpenTofu (réseau, cluster), `iacgen`, équivalence graphe et plan, boucle L3, evals IaC. Dettes à solder avant T04 : D16 (exceptions centrales), étage `test` du mode module |
 | M4 | Plan, preuves (journal chaîné, RPA au cœur), runner réel en sandbox, application, retour arrière, commentaires de PR, premier adaptateur PostgreSQL (autorisations) |
 | M5 | Inventaire en lecture seule, graphe réel, permissions effectives, chemins d'attaque ; IAM formel étendu ; sous-ensemble Azure |

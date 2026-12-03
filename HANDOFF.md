@@ -4,6 +4,10 @@
 
 ## Dernière mise à jour
 
+- **2026-12-03 (Claude Code) : P2 `formal-model` CLOSE.** P2b de Codex vérifiée avec isolation (critères C1 14, C2 12, tous verts). Revue sécurité : cinq passes sur P2b (troisième passe de P2a incluse), dernière PASS ; correctifs `0324ce5`, `cc3e4a0`, `a522524`, `23ee88a`. Changement d'approche : la garde statique (`checkConfiguredReferences`) n'admet, dans les 18 attributs que le modèle lit par la configuration, qu'un littéral, une référence nue ou une liste homogène de ces formes ; le modèle exige la forme `R.<identifiant>`. Version `rempart-formal/2`. Obligations (jz), (ka) à (ki) et décisions humaines ouvertes : voir `docs/STATUS.md`, entrée « P2 CLOSE ».
+- **Prochaine action : P3 `proof-artifact`** (ADR 0017, section P3) : RPA, forme canonique JCS (remplace la forme provisoire de `internal/verify/invariants.go`), obligations (ka) et (kf). Phase du harnais : `free`. Tests d'intégration Z3 avec `-p 1`.
+- **À soumettre à l'humain avant P5** : amendement 13 de l'ADR 0017 (configuration embarquée du plan, obligation (kh)).
+
 - 2026-12-02, reprise Codex de `5ad3f25` sur `main-6cpq6q`. H-0017 accepté, P1 close, étape 0 de P2 livrée. Phase vérifiée : `free`.
 - Plan P2a en six cycles : `docs/plans/M3P-P2a-formal-model.md`. Correctif autorisé de la préparation de TestLoadToolsSubset vérifié sous UID 1000, y compris par mutation.
 - Vérification de l’isolation et scénarios Z3 : à valider sur un exécuteur avec isolation (Claude Code ou poste de l'humain). Le contrôle court standard donne TOOL_ISOLATION_UNAVAILABLE dans TestCheckCommand/full_without_toolchain_fails_closed, qui attend TOOL_MISSING. Dérogation humaine limitée aux échecs d’isolation consignés dans PROGRESS.
@@ -38,7 +42,7 @@
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.
 2. **M3P P1 `smt-toolchain` : close le 2026-12-02** (revue PASS, acceptation PASS). Obligations (jr) à (jy) dans `docs/STATUS.md` : (jr), (jt), (jv), (jw), (jx), (jy) se traitent dans P2, (jr) en premier (type scellé `smt.Obligation` avant `Compile`).
-3. **En cours : P2 `formal-model`** (ADR 0017, section P2, « Garde de taille » : P2a puis P2b).
+3. **P2 `formal-model` : close le 2026-12-03** (revue PASS à la cinquième passe de P2b ; acceptation reportée à la clôture de M3P). Historique de la préparation ci-dessous.
    - **Fait** : étape 0, obligations (jr) (type scellé `smt.Obligation`, seule entrée de `Solver.Check`), (jx), (jt), (jv) closes.
    - **Plan préparé localement (Codex)** : consulter le plan `docs/plans/M3P-P2a-formal-model.md` (aucun code), en au plus 6 cycles tests puis impl, chacun avec fichiers, signatures Go exactes, tests et critère de fin par commande. Il doit trancher :
      1. le contenu minimal de `plan.Facts` et `plan.Transition` pour le réseau (lignes N1 à N4 de D4) ; ce qui est différé à P2b (IAM, `trust_closed`) ;
