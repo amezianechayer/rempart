@@ -15,6 +15,8 @@ Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.m
 
 - 2026-12-03, P2b cycle 4. Le témoin doit satisfaire Allow et échapper aux Deny sur une même ressource. L’ARN de rôle conserve ses parties connues. Comparaisons Go vertes, contrôle général sous dérogation d’isolation.
 
+- 2026-12-03, P2b cycle 5. Compilation de no_privilege et trust_closed, couverture, provenance des témoins, anti-vacuité et mutations. Huit paquets Go verts. Scénario 14 vert ; exécution Z3 à valider sur un exécuteur avec isolation. Les deux revues sont à faire par Claude Code.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -2986,3 +2988,17 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-03 11:00 [harnais] PHASE FREE (discipline TDD suspendue) : Bounded joint action/resource witnesses and role scope tests are green
 
 - 2026-12-03 11:00 [harnais] phase : impl -> free
+
+- 2026-12-03 11:01 [harnais] phase : free -> tests
+
+- 2026-12-03 11:03 [harnais] phase : tests -> impl
+
+- 2026-12-03 11:09 [harnais] RETOUR EN PHASE TESTS depuis impl : Exercise unknown Deny provenance, per-target permissions and concrete Go lowering for the isolated scenarios
+
+- 2026-12-03 11:09 [harnais] phase : impl -> tests
+
+- 2026-12-03 11:09 [harnais] phase : tests -> impl
+
+- 2026-12-03 11:11 [harnais] PHASE FREE (discipline TDD suspendue) : Propositional IAM engine, scenario fixtures, mutations and unknown Deny provenance implemented; isolated solver checks require another executor
+
+- 2026-12-03 11:11 [harnais] phase : impl -> free

@@ -30,6 +30,8 @@
 
 - **Reprise du 2026-12-03** : Cycle 4 livré. Prochaine action : brancher les politiques, les attachements et la confiance sur le moteur propositionnel, puis vérifier les scénarios 03, 04, 05, 13 et les mutations. P2a reste en attente de troisième revue.
 
+- **Reprise du 2026-12-03** : Le moteur et les fixtures 03, 04, 05 et 13 sont en place. Prochaine action sous Codex : figer la version du compilateur prévue par D7, exécuter les huit critères de P2 et consigner leurs sorties. Les essais du vrai Z3 sont à valider sur un exécuteur avec isolation.
+
 ## Contexte et découpage de la tâche
 
 1. **Correctif du constat haut de (jd), (jf) et (jj) : fait et revu (PASS, 2026-12-02).** Obligations datées (jn), (jo), (jp) (avant M3-T05) et (jq) (avant M4) dans `docs/STATUS.md`.

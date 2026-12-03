@@ -1,6 +1,6 @@
-# Modèle formel de Rempart (M3P, P2a : réseau)
+# Modèle formel de Rempart (M3P, P2 : réseau et IAM)
 
-Référence : ADR 0017 (D3, D4, D6, D7, D8). Ce document décrit ce que le vérificateur formel prouve, comment, et avec quelles hypothèses. Les limites sont dans `MODEL_LIMITATIONS.md`.
+Référence : ADR 0017 (D3, D4, D6, D7, D8). Ce document décrit ce que le vérificateur formel prouve, comment, et avec quelles hypothèses. L’amendement 11 fixe le traitement de l’IAM. Les limites sont dans `MODEL_LIMITATIONS.md`.
 
 ## 1. De la demande au verdict
 
@@ -18,7 +18,7 @@ Référence : ADR 0017 (D3, D4, D6, D7, D8). Ce document décrit ce que le véri
    | N4 | règle d'entrée à source privée | de chaque nœud du même VPC |
 
    Un fait connu faux retire la règle, un fait inconnu est un atome libre, une disjonction donne plusieurs règles. Aucune règle `deny` n'est produite : passer un atome à vrai n'ôte jamais un saut (monotonie, `TestLoweringMonotone`).
-6. **Encodage SMT** (`QF_BV`) : un saut d'une paire (source, destination) existe s'il y a un paquet (protocole, port, adresse source et sa famille) permis par une règle `allow` dont la garde tient et refusé par aucune règle `deny` ; l'atteignabilité est dépliée sur `reach.DefaultLimits.MaxDepth` niveaux. L'obligation contient, dans l'ordre : l'**anti-vacuité** (le modèle doit être satisfaisable), le contrôle de dépassement de la borne (chemins transitifs), puis une portée par cible demandant son exposition. Elle ne contient aucune chaîne du plan (identifiants `a<k>` pour les atomes, `r<k>` pour le reste). Dans le réseau de P2a, l'anti-vacuité est satisfaisable par construction (égalités de définition, gardes positives, aucun refus abaissé) : elle protège contre une erreur d'encodage et contre les mutations, et prendra tout son sens avec les contraintes de transition et l'IAM (P2b).
+6. **Encodage SMT** (`QF_BV`) : un saut d'une paire (source, destination) existe s'il y a un paquet (protocole, port, adresse source et sa famille) permis par une règle `allow` dont la garde tient et refusé par aucune règle `deny` ; l'atteignabilité est dépliée sur `reach.DefaultLimits.MaxDepth` niveaux. L'obligation contient, dans l'ordre : l'**anti-vacuité** (le modèle doit être satisfaisable), le contrôle de dépassement de la borne (chemins transitifs), puis une portée par cible demandant son exposition. Elle ne contient aucune chaîne du plan (identifiants `a<k>` pour les atomes, `r<k>` pour le reste). Dans le réseau de P2a, l'anti-vacuité est satisfaisable par construction (égalités de définition, gardes positives, aucun refus abaissé) : elle protège contre une erreur d'encodage et contre les mutations, et détecte aussi les incohérences d’identité IAM décrites plus bas.
 7. **Solveur** : Z3 épinglé (verrou, somme revérifiée à chaque exécution, version contrôlée), exécuté sous l'isolation complète, sortie lue strictement ; il ne reçoit qu'une obligation scellée.
 
 ## 2. Statuts (D8)
@@ -53,3 +53,15 @@ Pour une cible `VIOLATED` : le chemin depuis `internet` en adresses de ressource
 ## 6. Ce que le SMT apporte, honnêtement
 
 Dans le sous-ensemble réseau du MVP (règles `allow` seules, gardes positives), le verdict est déterminé par `reach` sur le modèle au plus large. Le SMT apporte l'obligation hachée et rejouable, le contre-exemple d'affectation des inconnues, et la forme commune avec l'IAM (P2b). Il deviendra nécessaire quand des constructions restrictives (NACL, refus) entreront au modèle (M5).
+
+## 7. Permissions et confiance IAM
+
+Pour chaque identité sélectionnée par `no_privilege`, la transition fournit les documents inline, les politiques individuelles et les politiques du plan dont un attachement désigne l’identité. Le lecteur de documents est commun au pack IaC. Les faits du vérificateur conservent l’adresse, l’attribut, le côté de la transition, l’ordre des énoncés et la présence d’une condition.
+
+`iam.PermissionWitness` cherche un couple action et ressource. L’action doit appartenir à l’invariant et à un Allow. La même ressource doit être admise par ce Allow, et aucun Deny applicable ne doit couvrir le couple. Les automates reconnaissent les unions de motifs ainsi que leurs compléments pour NotAction et NotResource. La recherche en largeur donne une action de longueur minimale pour l’énoncé. La casse est normalisée pour les actions et conservée pour les ressources. Pour PassRole et AssumeRole, une liste de rôles d’escalade restreint les ressources de ces deux actions. Un ARN connu est conservé exactement. Dans un ARN partiellement connu, le compte occupe douze chiffres, le nom et le chemin connus sont conservés.
+
+Le compilateur produit une obligation booléenne par invariant. Un atome représente l’applicabilité de chaque Allow possédant un témoin. Une liaison connue fixe son atome, une liaison possible le laisse libre. Un Deny dont l’attachement est incertain est lu absent. Le témoin en signale la provenance si ce Deny peut couvrir le couple. Le premier contrôle exige un modèle cohérent, en particulier l’accord entre un ARN d’identité connu et ses attributs de nom et de chemin. Chaque portée suivante demande si une cible peut violer l’invariant.
+
+`trust_closed` examine les Allow portant une action de la famille `sts:AssumeRole*`. Les comptes, identités d’un compte, services et principal universel sont comparés en Go. Le témoin d’une violation IAM indique l’adresse de la politique ou du rôle, l’attribut du document, l’index de l’énoncé à partir de zéro, l’action et les faits inconnus utilisés. Pour une politique inline, l’attribut identifie également le document dans la liste du rôle.
+
+Les tests Go comparent le langage des automates à une énumération indépendante, vérifient les monotonies et contrôlent les obligations compilées. Le différentiel avec Z3, les verdicts de bout en bout et les mutations ont des tests d’intégration dédiés. Leur état d’exécution figure dans `docs/STATUS.md`.

@@ -2,6 +2,12 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P2b, moteur propositionnel et scénarios
+
+- Rouge initial : `TestIAMCompileScenarios` donnait `03: 0 obligations`, les trois contrôles de couverture étaient vides. Un autre test a reproduit la perte de provenance du Deny inconnu. Après correction, `go test ./internal/plan/... ./internal/policy/... ./internal/verify/... -count=1` : rc=0 sur huit paquets. `golangci-lint run ./internal/verify/...` : `0 issues.`.
+- `REMPART_REQUIRE_SANDBOX=1 go test -tags=integration -p 1 ./internal/verify/...` avec sélection des scénarios IAM, des mutations, du scénario 14 et du différentiel : `TestScenario14UnsupportedExplicit` passe. `TestScenario03SafeIAMChange`, `TestScenario04IAMViolation`, `TestScenario05UnknownStatus`, `TestScenario13IncoherentModelNeverSucceeds`, `TestMutationAntiVacuityDetected`, `TestMutationConstraintDropDetected` et `TestIAMAutomataAgainstZ3` échouent à la sonde avec `isolation unavailable (helper start refused: namespaces unavailable) and REMPART_REQUIRE_SANDBOX=1`. Essai du scénario 03 sur l’hôte : `isolation unavailable (helper setup failed) and REMPART_REQUIRE_SANDBOX=1`. À valider sur un exécuteur avec isolation.
+- `make -f Makefile verify-quick` : rc=2, lint `0 issues.`. Seul échec `TestCheckCommand/full_without_toolchain_fails_closed`, sortie `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+
 ## 2026-12-03 : P2b, intersection des actions et ressources
 
 - `go test ./internal/verify/iam -run 'TestIAM(ResourceDifference|EscalationRoleScope)' -count=1` : rouge sur `undefined: PermissionWitness` avant implémentation. `go test ./internal/verify/iam ./internal/plan -count=1` : deux paquets verts. `golangci-lint run ./internal/verify/iam` : `0 issues.`.

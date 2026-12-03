@@ -1,0 +1,26 @@
+{
+ "invariants": [
+  {
+   "id": "INV-IAM-001",
+   "kind": "no_privilege",
+   "params": {
+    "actions": [
+     "iam:PassRole"
+    ],
+    "escalation_targets": [
+     "aws_iam_role.service"
+    ],
+    "principals": {
+     "addresses": [
+      "aws_iam_role.actor",
+      "aws_iam_role.other"
+     ]
+    }
+   },
+   "status": "approved",
+   "version": 1
+  }
+ ],
+ "schema_version": "1",
+ "tenant_id": "acme"
+}

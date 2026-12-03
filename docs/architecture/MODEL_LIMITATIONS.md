@@ -5,7 +5,7 @@ Ces limites sont voulues et testées. Chacune donne soit une sur-approximation (
 ## Périmètre
 
 - AWS seulement ; types hors table de classement : construction restrictive, donc `UNSUPPORTED`.
-- Réseau seulement en P2a (`no_reach`) ; `no_privilege` et `trust_closed` sont `UNSUPPORTED` jusqu'à P2b.
+- Les trois formes prises en charge sont `no_reach`, `no_privilege` et `trust_closed`. Leur couverture dépend des types et attributs présents dans le plan.
 - État de référence : l'état antérieur du plan, jamais l'état observé (M5) ni les écarts (M6).
 - Protocoles `tcp` et `udp` ; ICMP hors hypothèse de `no_reach`.
 - IPv6 (sources, routes, `egress_only`), listes de préfixes, équilibreurs, peerings, Transit Gateway, VPC endpoints, interfaces réseau et leurs attachements, `aws_eip_association`, attachement séparé de passerelle : constructions **additives** hors modèle. Une violation prouvée par la partie modélisée reste `VIOLATED` ; sinon la cible est `UNSUPPORTED`.
@@ -36,3 +36,11 @@ Ces limites sont voulues et testées. Chacune donne soit une sur-approximation (
 ## Remédiation
 
 - `REMEDIATION` (D8) compare les cibles violées de l'antérieur et du candidat par identité d'adresse : une cible renommée est une cible nouvelle. Aucune garantie sur les états intermédiaires de l'application ; les violations restantes demeurent. Implémentée avec l'autorisation (P4).
+
+## Permissions et confiance IAM
+
+- Les droits sont évalués dans les instantanés du plan. Les motifs d’action portent sur un alphabet fermé. Une action témoin est un mot concret de cette grammaire. Le modèle ne consulte aucun catalogue distant d’opérations AWS.
+- Une condition sur un énoncé pertinent, une permission boundary sur l’identité examinée ou un document illisible entraînent un écart restrictif. Les conditions sont conservées comme présence dans le fait formel. Le vérificateur ne leur attribue aucune valeur de vérité. Les principaux fédérés et les variables de politique dans les ARN sortent de la grammaire modélisée.
+- Les groupes IAM et les politiques gérées dont le contenu est extérieur à l’instantané sont traités selon D7. En présence d’un écart additif, le verdict reste `UNSUPPORTED` pour une cible dont aucune violation ne ressort de la partie modélisée. Les références et rattachements inconnus figurent dans les faits et, lorsqu’ils servent à une violation, dans le témoin.
+- Le calcul d’un couple action et ressource borne les positions des motifs à 8 192, les états explorés à 4 096 et les positions stockées à 1 048 576. Les explorations de ressources partagent le budget de la recherche d’action. Le dépassement donne `ERROR`. Le compilateur borne aussi le travail d’expansion des liaisons pour un invariant.
+- Pour `trust_closed`, la propriété porte sur les principaux qu’admet chaque Allow de confiance selon D7. Un NotPrincipal qui exclut une liste finie laisse possibles d’autres comptes. Les comparaisons de comptes et de services sont exactes.

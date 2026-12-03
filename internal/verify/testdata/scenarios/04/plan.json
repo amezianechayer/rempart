@@ -1,0 +1,234 @@
+{
+ "format_version": "1.2",
+ "prior_state": {
+  "format_version": "1.0",
+  "terraform_version": "1.10.0",
+  "values": {
+   "root_module": {
+    "resources": [
+     {
+      "address": "aws_iam_role.actor",
+      "mode": "managed",
+      "name": "actor",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_iam_role",
+      "values": {
+       "arn": "arn:aws:iam::123456789012:role/actor",
+       "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+       "id": "actor",
+       "inline_policy": [],
+       "managed_policy_arns": [],
+       "name": "actor",
+       "path": "/"
+      }
+     },
+     {
+      "address": "aws_iam_role.other",
+      "mode": "managed",
+      "name": "other",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_iam_role",
+      "values": {
+       "arn": "arn:aws:iam::123456789012:role/other",
+       "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+       "id": "other",
+       "inline_policy": [],
+       "managed_policy_arns": [],
+       "name": "other",
+       "path": "/"
+      }
+     },
+     {
+      "address": "aws_iam_role.service",
+      "mode": "managed",
+      "name": "service",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_iam_role",
+      "values": {
+       "arn": "arn:aws:iam::123456789012:role/prod/service",
+       "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+       "id": "service",
+       "inline_policy": [],
+       "managed_policy_arns": [],
+       "name": "service",
+       "path": "/prod/"
+      }
+     },
+     {
+      "address": "aws_iam_policy.grant",
+      "mode": "managed",
+      "name": "grant",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_iam_policy",
+      "values": {
+       "arn": "arn:aws:iam::123456789012:policy/grant",
+       "name": "grant",
+       "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::example/*\"},{\"Sid\":\"UntrustedIdentifier\",\"Effect\":\"Allow\",\"Action\":\"s3:ListBucket\",\"Resource\":\"arn:aws:iam::123456789012:role/prod/service\"}]}"
+      }
+     },
+     {
+      "address": "aws_iam_role_policy_attachment.grant",
+      "mode": "managed",
+      "name": "grant",
+      "provider_name": "registry.opentofu.org/hashicorp/aws",
+      "schema_version": 0,
+      "sensitive_values": {},
+      "type": "aws_iam_role_policy_attachment",
+      "values": {
+       "policy_arn": "arn:aws:iam::123456789012:policy/grant",
+       "role": "actor"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "aws_iam_role.actor",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "arn": "arn:aws:iam::123456789012:role/actor",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"AWS\":\"*\"}}]}",
+     "id": "actor",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "actor",
+     "path": "/"
+    },
+    "after_unknown": {},
+    "before": {
+     "arn": "arn:aws:iam::123456789012:role/actor",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+     "id": "actor",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "actor",
+     "path": "/"
+    }
+   },
+   "mode": "managed",
+   "name": "actor",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_role"
+  },
+  {
+   "address": "aws_iam_role.other",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "arn": "arn:aws:iam::123456789012:role/other",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+     "id": "other",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "other",
+     "path": "/"
+    },
+    "after_unknown": {},
+    "before": {
+     "arn": "arn:aws:iam::123456789012:role/other",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+     "id": "other",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "other",
+     "path": "/"
+    }
+   },
+   "mode": "managed",
+   "name": "other",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_role"
+  },
+  {
+   "address": "aws_iam_role.service",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "arn": "arn:aws:iam::123456789012:role/prod/service",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+     "id": "service",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "service",
+     "path": "/prod/"
+    },
+    "after_unknown": {},
+    "before": {
+     "arn": "arn:aws:iam::123456789012:role/prod/service",
+     "assume_role_policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"}}]}",
+     "id": "service",
+     "inline_policy": [],
+     "managed_policy_arns": [],
+     "name": "service",
+     "path": "/prod/"
+    }
+   },
+   "mode": "managed",
+   "name": "service",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_role"
+  },
+  {
+   "address": "aws_iam_policy.grant",
+   "change": {
+    "actions": [
+     "update"
+    ],
+    "after": {
+     "arn": "arn:aws:iam::123456789012:policy/grant",
+     "name": "grant",
+     "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::example/*\"},{\"Sid\":\"UntrustedIdentifier\",\"Effect\":\"Allow\",\"Action\":\"iam:Pa?sRole\",\"Resource\":\"arn:aws:iam::123456789012:role/prod/service\"}]}"
+    },
+    "after_unknown": {},
+    "before": {
+     "arn": "arn:aws:iam::123456789012:policy/grant",
+     "name": "grant",
+     "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::example/*\"},{\"Sid\":\"UntrustedIdentifier\",\"Effect\":\"Allow\",\"Action\":\"s3:ListBucket\",\"Resource\":\"arn:aws:iam::123456789012:role/prod/service\"}]}"
+    }
+   },
+   "mode": "managed",
+   "name": "grant",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_policy"
+  },
+  {
+   "address": "aws_iam_role_policy_attachment.grant",
+   "change": {
+    "actions": [
+     "no-op"
+    ],
+    "after": {
+     "policy_arn": "arn:aws:iam::123456789012:policy/grant",
+     "role": "actor"
+    },
+    "after_unknown": {},
+    "before": {
+     "policy_arn": "arn:aws:iam::123456789012:policy/grant",
+     "role": "actor"
+    }
+   },
+   "mode": "managed",
+   "name": "grant",
+   "provider_name": "registry.opentofu.org/hashicorp/aws",
+   "type": "aws_iam_role_policy_attachment"
+  }
+ ],
+ "terraform_version": "1.10.0"
+}

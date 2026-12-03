@@ -63,6 +63,7 @@ const (
 	ReasonWitness         = "witness not confirmed by reach"
 	ReasonNetworkTooWide  = "network too large for the lowering"
 	ReasonEncoding        = "network outside the encoding"
+	ReasonIAMLimit        = "IAM model exceeds its bound or grammar"
 	ReasonBudget          = "verification over its budget"
 	ReasonSelectionAbsent = "selected address absent from the plan"
 )
@@ -113,10 +114,12 @@ type WitnessHop struct {
 // Witness is a counterexample in resource addresses: the path from
 // internet, the facts of each hop, the unknown values it uses.
 type Witness struct {
-	Path        []string
-	Hops        []WitnessHop
-	UsesUnknown bool
-	Unknowns    []Atom
+	PolicyAddress, PolicyAttribute, Action string
+	StatementIndex                         int
+	Path                                   []string
+	Hops                                   []WitnessHop
+	UsesUnknown                            bool
+	Unknowns                               []Atom
 }
 
 // TargetResult is the status of one target.
@@ -150,8 +153,9 @@ type Report struct {
 
 // Engine verifies plans with a solver.
 type Engine struct {
-	solver smt.Solver
-	limits smt.Limits
+	iamMutation iamMutation
+	solver      smt.Solver
+	limits      smt.Limits
 }
 
 // ErrEngine: an engine without solver or with limits outside their domain.
@@ -167,6 +171,7 @@ func NewEngine(s smt.Solver, l smt.Limits) (*Engine, error) {
 
 // compiled is the obligation of one invariant, or its status without one.
 type compiled struct {
+	iam      *iamModel
 	inv      Invariant
 	targets  []string // all targets, sorted
 	verified []string // targets absent from the candidate network
@@ -176,7 +181,13 @@ type compiled struct {
 	reason   string
 }
 
-func compileAll(set InvariantSet, prior, candidate plan.Snapshot, n Network, nerr error) []compiled {
+func (c *compiled) setObligation(e encoded) {
+	text := e.obligation.Text()
+	c.enc = &e
+	c.ob = &Obligation{ID: c.inv.ID + "@candidate", InvariantID: c.inv.ID, Targets: e.targets, Text: text, SHA256: hexSum(text)}
+}
+
+func compileAll(set InvariantSet, prior, candidate plan.Snapshot, n Network, nerr error, mutation iamMutation) []compiled {
 	nodes := map[string]bool{}
 	for _, x := range n.Nodes {
 		nodes[x] = true
@@ -185,12 +196,14 @@ func compileAll(set InvariantSet, prior, candidate plan.Snapshot, n Network, ner
 	for _, inv := range set.Approved {
 		c := compiled{inv: inv, targets: targets(inv, prior, candidate)}
 		switch {
-		case inv.Kind != KindNoReach:
+		case inv.Kind != KindNoReach && inv.Kind != KindNoPrivilege && inv.Kind != KindTrustClosed:
 			c.status, c.reason = StatusUnsupported, ReasonKind
 		case selectionAbsent(inv, prior, candidate):
 			c.status, c.reason = StatusUnsupported, ReasonSelectionAbsent
 		case len(c.targets) == 0:
 			c.status = StatusVerified
+		case inv.Kind == KindNoPrivilege || inv.Kind == KindTrustClosed:
+			compileIAM(&c, prior, candidate, mutation)
 		case nerr != nil:
 			c.status, c.reason = StatusError, ReasonNetworkTooWide
 		case len(n.Coverage.Restrictive) > 0:
@@ -213,9 +226,7 @@ func compileAll(set InvariantSet, prior, candidate plan.Snapshot, n Network, ner
 				c.status, c.reason = StatusError, ReasonEncoding
 				break
 			}
-			text := e.obligation.Text()
-			c.enc = &e
-			c.ob = &Obligation{ID: inv.ID + "@candidate", InvariantID: inv.ID, Targets: e.targets, Text: text, SHA256: hexSum(text)}
+			c.setObligation(e)
 		}
 		out = append(out, c)
 	}
@@ -230,7 +241,10 @@ func Compile(set InvariantSet, prior, candidate plan.Snapshot) ([]Obligation, Co
 		return nil, Coverage{}, err
 	}
 	var out []Obligation
-	for _, c := range compileAll(set, prior, candidate, n, nil) {
+	for _, c := range compileAll(set, prior, candidate, n, nil, iamMutation{}) {
+		if c.iam != nil {
+			mergeCoverage(&n.Coverage, c.iam.coverage)
+		}
 		if c.ob != nil {
 			out = append(out, *c.ob)
 		}
@@ -255,7 +269,7 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 		Assumptions: []string{AssumptionPriorState, AssumptionPivot, AssumptionAssociations}, Coverage: n.Coverage,
 		Invariants: []InvariantResult{}, Obligations: []Obligation{},
 	}
-	cs := compileAll(set, prior, candidate, n, nerr)
+	cs := compileAll(set, prior, candidate, n, nerr, e.iamMutation)
 	count := 0
 	for _, c := range cs {
 		if c.ob != nil {
@@ -263,6 +277,9 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 		}
 	}
 	for _, c := range cs {
+		if c.iam != nil {
+			mergeCoverage(&r.Coverage, c.iam.coverage)
+		}
 		res := InvariantResult{ID: c.inv.ID, Version: c.inv.Version, Kind: c.inv.Kind, Status: StatusVerified, Targets: []TargetResult{}}
 		switch {
 		case c.ob == nil:
@@ -337,7 +354,13 @@ func (e *Engine) run(ctx context.Context, c compiled, n Network) ([]TargetResult
 	want := make([][]string, checks)
 	if len(names) > 0 {
 		for i := range enc.targets {
-			want[enc.firstTarget+i] = names
+			if c.iam == nil {
+				want[enc.firstTarget+i] = names
+				continue
+			}
+			for _, ch := range c.iam.target[enc.targets[i]].choices {
+				want[enc.firstTarget+i] = append(want[enc.firstTarget+i], ch.name)
+			}
 		}
 	}
 	out, err := e.solver.Check(ctx, enc.obligation, want, e.limits)
@@ -348,13 +371,15 @@ func (e *Engine) run(ctx context.Context, c compiled, n Network) ([]TargetResult
 		return all(c, StatusError), ReasonSolver
 	}
 	// Anti-vacuity: the model must be satisfiable before any conclusion.
-	switch out.Results[0] {
-	case smt.ResultSat:
-	case smt.ResultUnsat:
-		return all(c, StatusError), ReasonIncoherent
-	default:
-		st, reason := statusOfResult(out.Results[0])
-		return all(c, st), reason
+	if c.iam == nil || !e.iamMutation.ignoreAntiVacuity {
+		switch out.Results[0] {
+		case smt.ResultSat:
+		case smt.ResultUnsat:
+			return all(c, StatusError), ReasonIncoherent
+		default:
+			st, reason := statusOfResult(out.Results[0])
+			return all(c, st), reason
+		}
 	}
 	if enc.depthCheck >= 0 {
 		switch out.Results[enc.depthCheck] {
@@ -374,14 +399,24 @@ func (e *Engine) run(ctx context.Context, c compiled, n Network) ([]TargetResult
 		k := slices.IndexFunc(results, func(t TargetResult) bool { return t.Address == x })
 		st, why := statusOfResult(out.Results[enc.firstTarget+i])
 		if st == StatusViolated {
-			w, ok := witness(n, enc, out.Values[enc.firstTarget+i], x, direct, transitive)
+			if len(out.Values) <= enc.firstTarget+i {
+				return all(c, StatusError), ReasonSolver
+			}
+			values := out.Values[enc.firstTarget+i]
+			var w *Witness
+			var ok bool
+			if c.iam != nil {
+				w, ok = c.iam.witness(x, values)
+			} else {
+				w, ok = witness(n, enc, values, x, direct, transitive)
+			}
 			if !ok {
 				st, why = StatusError, ReasonWitness
 			} else {
 				results[k].Witness = w
 			}
 		}
-		if st == StatusVerified && len(n.Coverage.Additive) > 0 {
+		if st == StatusVerified && ((c.iam == nil && len(n.Coverage.Additive) > 0) || (c.iam != nil && c.iam.target[x].additive)) {
 			st, why = StatusUnsupported, ReasonAdditive
 		}
 		results[k].Status = st

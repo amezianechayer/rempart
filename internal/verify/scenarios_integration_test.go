@@ -73,8 +73,7 @@ func TestScenario02NetworkViolation(t *testing.T) {
 
 // TestScenario14UnsupportedExplicit: a restrictive construction outside the
 // model makes the network invariants UNSUPPORTED without any call to the
-// solver, the construction listed; an invariant of a kind not modeled is
-// UNSUPPORTED too; never VERIFIED.
+// solver, the construction listed. The modeled IAM invariant selects no role.
 func TestScenario14UnsupportedExplicit(t *testing.T) {
 	s := &fakeSolver{}
 	r := verifyWith(t, s, "14", scenarioInvariants(t, "14"))
@@ -84,8 +83,15 @@ func TestScenario14UnsupportedExplicit(t *testing.T) {
 	if !slices.ContainsFunc(r.Coverage.Restrictive, func(g Gap) bool { return g.Address == "aws_network_acl.private" }) {
 		t.Errorf("restrictive coverage %+v", r.Coverage.Restrictive)
 	}
+	if len(r.Invariants) != 3 {
+		t.Fatalf("expected all three invariants: %+v", r.Invariants)
+	}
 	for _, inv := range r.Invariants {
-		if inv.Status != StatusUnsupported || inv.Reason == "" {
+		if inv.ID == "INV-IAM-001" {
+			if inv.Status != StatusVerified || len(inv.Targets) != 0 {
+				t.Errorf("IAM without targets: %+v", inv)
+			}
+		} else if inv.Status != StatusUnsupported || inv.Reason == "" {
 			t.Errorf("%s: %s (%q), want UNSUPPORTED with a reason", inv.ID, inv.Status, inv.Reason)
 		}
 	}
