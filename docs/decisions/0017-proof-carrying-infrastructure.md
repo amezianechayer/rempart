@@ -826,6 +826,7 @@ Conventions : « Outils » exige `make -f Makefile iac-tools` et `REMPART_IAC_CA
     - tests ajoutés à P2b : différentiel des automates contre une énumération exhaustive sur un alphabet réduit, et contre Z3 `str.in_re` sur les cas que Z3 décide ; propriété : ajouter un `Allow` ne fait jamais passer de `VIOLATED` à `VERIFIED`, ajouter un `Deny` connu ne fait jamais passer de `VERIFIED` à `VIOLATED` ;
     - `trust_closed` reste sans expression régulière (comparaison de principaux en grammaire fermée).
 12. **Décisions humaines du 2026-12-02** (acceptées) : P7 (MCP minimal) retirée de M3P ; méthode allégée jusqu'à la clôture de M3P (ni `architect` ni `acceptance-verifier` par tâche, l'ADR sert de plan, un `acceptance-verifier` à la clôture du jalon, `security-reviewer` par tâche maintenu).
+13. **D2, configuration embarquée du plan** (revue de P2b, troisième passe, obligation (kh), **à soumettre à l'humain avant P5**) : D2 suppose le plan produit depuis la racine gardée. Un fichier de plan porte sa configuration (`tfconfig/`), que lisent `show -json` et `apply`. Amendement proposé : `PlanSource` (P6) et le runner (P5) extraient `tfconfig/` (zip borné), exigent l'égalité octet à octet avec l'instantané gardé (ou passent `Judge` sur l'extrait) et un `modules.json` cohérent, sinon refus typé. Test `TestPlanSourceRefusesForeignConfiguration`.
 
 ## Questions à l'humain (chacune avec une recommandation)
 

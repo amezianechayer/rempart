@@ -124,6 +124,9 @@ func (ix index) configured(r Resource, attr string, types []string, idAttr strin
 	if r.ModuleAddress != "" {
 		prefix = instanceRe.ReplaceAllString(r.ModuleAddress, "") + "."
 	}
+	// seen[R] tells whether R.<idAttr> is referenced: a reference to the
+	// identifier lists both R and R.<idAttr>, a splat lists R alone (third
+	// pass of the review of P2b, T238); every R needs its identifier form.
 	seen := map[string]bool{}
 	var refs []string
 	for _, f := range forms {
@@ -131,10 +134,16 @@ func (ix index) configured(r Resource, attr string, types []string, idAttr strin
 		if m == nil || (m[3] != "" && m[3] != idAttr) {
 			return nil, false
 		}
-		if !seen[m[1]] {
-			seen[m[1]] = true
-			refs = append(refs, prefix+m[1])
+		if _, ok := seen[m[1]]; !ok {
+			refs = append(refs, m[1])
 		}
+		seen[m[1]] = seen[m[1]] || m[3] == idAttr
+	}
+	for i, ref := range refs {
+		if !seen[ref] {
+			return nil, false
+		}
+		refs[i] = prefix + ref
 	}
 	var out []string
 	for _, ref := range refs {

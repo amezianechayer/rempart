@@ -116,6 +116,11 @@ func TestStaticGateConfiguredReferences(t *testing.T) {
 		"format_subnet":      res("aws_instance", "  subnet_id = format(\"%s\", aws_subnet.p.id)\n"),
 		"for_groups":         res("aws_instance", "  vpc_security_group_ids = [for g in aws_security_group.all : g.id]\n"),
 		"source_group":       res("aws_vpc_security_group_ingress_rule", "  referenced_security_group_id = lower(aws_security_group.s.id)\n"),
+		// Third pass (T238): a splat, whatever follows it.
+		"splat_tags":       res("aws_db_instance", "  vpc_security_group_ids = aws_security_group.decoy[*].tags.real\n"),
+		"splat_index":      res("aws_db_instance", "  vpc_security_group_ids = aws_security_group.decoy[*].tags[\"k\"]\n"),
+		"legacy_splat":     res("aws_iam_role", "  managed_policy_arns = aws_iam_policy.decoy.*.tags.real\n"),
+		"splat_identifier": res("aws_db_subnet_group", "  subnet_ids = aws_subnet.p[*].id\n"),
 	}
 	for name, extra := range refused {
 		t.Run(name, func(t *testing.T) {
@@ -131,7 +136,7 @@ func TestStaticGateConfiguredReferences(t *testing.T) {
 		"literal_arn":    res("aws_iam_role_policy_attachment", "  role       = \"actor\"\n  policy_arn = \"arn:aws:iam::aws:policy/ReadOnlyAccess\"\n"),
 		"managed_list":   res("aws_iam_role", "  managed_policy_arns = [aws_iam_policy.a.arn, \"arn:aws:iam::aws:policy/ReadOnlyAccess\"]\n"),
 		"variable":       res("aws_subnet", "  vpc_id = var.vpc_id\n"),
-		"splat_subnets":  res("aws_db_subnet_group", "  subnet_ids = aws_subnet.p[*].id\n"),
+		"subnet_list":    res("aws_db_subnet_group", "  subnet_ids = [aws_subnet.a.id, aws_subnet.b.id]\n"),
 		"indexed_subnet": res("aws_instance", "  subnet_id = aws_subnet.p[0].id\n"),
 	}
 	for name, extra := range admitted {

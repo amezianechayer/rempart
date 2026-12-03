@@ -682,7 +682,7 @@ var configuredAttributes = []string{
 // checkConfiguredReferences is the change of approach of the second pass of
 // the review of M3P P2b (T230, T234, T235): an attribute the formal model
 // may read from the configuration holds a literal, a bare reference (also
-// wrapped in "${...}" or splatted), or a list of these; never an expression
+// wrapped in "${...}"), or a list of these; never an expression
 // that transforms the reference (function, interpolation with other text,
 // conditional, for), so a value read from the configuration is the value of
 // the resource named.
@@ -702,7 +702,7 @@ func (g *gate) checkConfiguredReferences(e entry, b *hclsyntax.Block, address st
 }
 
 // bareReference reports whether expr is a literal or a reference written
-// bare: a traversal, the same wrapped in "${...}", or its splat.
+// bare: a traversal, or the same wrapped in "${...}".
 func bareReference(expr hclsyntax.Expression) bool {
 	if len(expr.Variables()) == 0 {
 		return true
@@ -713,15 +713,9 @@ func bareReference(expr hclsyntax.Expression) bool {
 	case *hclsyntax.TemplateWrapExpr:
 		_, ok := x.Wrapped.(*hclsyntax.ScopeTraversalExpr)
 		return ok
-	case *hclsyntax.SplatExpr:
-		_, okSrc := x.Source.(*hclsyntax.ScopeTraversalExpr)
-		each, okEach := x.Each.(*hclsyntax.RelativeTraversalExpr)
-		if !okSrc || !okEach {
-			return false
-		}
-		_, okAnon := each.Source.(*hclsyntax.AnonSymbolExpr)
-		return okAnon
 	}
+	// A splat is refused whatever follows it: OpenTofu lists only its source
+	// in the references of the plan (third pass of the review of P2b, T238).
 	return false
 }
 

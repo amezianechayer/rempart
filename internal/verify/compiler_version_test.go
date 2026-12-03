@@ -28,7 +28,7 @@ func TestModelCompilerVersion(t *testing.T) {
 		h.Write(data)
 		h.Write([]byte(","))
 	}
-	pins := map[string]string{"rempart-formal/2": "fe5ed8fefa773f402ac6a94b81c2cf82958f85dc6a7dca54395ddcf466ae8ce1"}
+	pins := map[string]string{"rempart-formal/2": "1f0b1a9a5818979b9ac2be4a8969415ca46754ef49b4bbaa4b3f113d9a1aa222"}
 	if got := fmt.Sprintf("%x", h.Sum(nil)); got != pins[ModelCompilerVersion] {
 		t.Fatalf("compiler %s, table/template fingerprint %s", ModelCompilerVersion, got)
 	}

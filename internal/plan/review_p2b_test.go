@@ -136,3 +136,32 @@ func TestPartialConfiguredListMarked(t *testing.T) {
 		t.Errorf("managed %+v, want both policies, read from the configuration", f.IAM)
 	}
 }
+
+// TestConfiguredNeedsIdentifierForm (third pass, T238): the configuration
+// resolves R only when the attribute references R.<identifier>; a splat
+// lists R alone and resolves nothing.
+func TestConfiguredNeedsIdentifierForm(t *testing.T) {
+	cases := []struct {
+		refs  []any
+		known bool
+	}{
+		{[]any{"aws_security_group.decoy"}, false},
+		{[]any{"aws_security_group.decoy.id", "aws_security_group.decoy"}, true},
+		{[]any{"aws_security_group.decoy.id", "aws_security_group.decoy", "aws_security_group.other"}, false},
+	}
+	for i, c := range cases {
+		sg := func(name string) map[string]any {
+			return createChange("aws_security_group."+name, "aws_security_group", name, map[string]any{"name": name, "ingress": []any{}, "egress": []any{}}, map[string]any{"id": true})
+		}
+		db := createChange("aws_db_instance.orders", "aws_db_instance", "orders", map[string]any{"publicly_accessible": true}, map[string]any{"vpc_security_group_ids": true})
+		cfg := map[string]any{"root_module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_db_instance.orders", "expressions": map[string]any{
+				"vpc_security_group_ids": map[string]any{"references": c.refs},
+			}},
+		}}}
+		f, _ := factsOf(candidateOf(t, createPlan(cfg, sg("decoy"), sg("other"), db)), "aws_db_instance.orders")
+		if got := f.Network.SecurityGroups.Status == StatusKnown; got != c.known {
+			t.Errorf("case %d %q: groups %+v, want known %v", i, c.refs, f.Network.SecurityGroups, c.known)
+		}
+	}
+}
