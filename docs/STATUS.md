@@ -17,6 +17,8 @@ Précédent : M2 (démarré le 2026-11-18 ; découpage `docs/plans/M2-overview.m
 
 - 2026-12-03, P2b cycle 5. Compilation de no_privilege et trust_closed, couverture, provenance des témoins, anti-vacuité et mutations. Huit paquets Go verts. Scénario 14 vert ; exécution Z3 à valider sur un exécuteur avec isolation. Les deux revues sont à faire par Claude Code.
 
+- 2026-12-03, P2b cycle 6. Première version du compilateur, rempart-formal/1, exposée dans le rapport. Test d’empreinte des tables et gabarits vert. Dérogation d’isolation inchangée.
+
 ## Jalons acceptés
 
 ### M2 ACCEPTÉ (2026-11-25)
@@ -3002,3 +3004,15 @@ Préalables humains (étape H0 du plan) :
 - 2026-12-03 11:11 [harnais] PHASE FREE (discipline TDD suspendue) : Propositional IAM engine, scenario fixtures, mutations and unknown Deny provenance implemented; isolated solver checks require another executor
 
 - 2026-12-03 11:11 [harnais] phase : impl -> free
+
+- 2026-12-03 11:12 [harnais] phase : free -> tests
+
+- 2026-12-03 11:13 [harnais] phase : tests -> impl
+
+- 2026-12-03 11:13 [harnais] RETOUR EN PHASE TESTS depuis impl : Check hash writer errors in the compiler version test after lint
+
+- 2026-12-03 11:13 [harnais] phase : impl -> tests
+
+- 2026-12-03 11:14 [harnais] PHASE FREE (discipline TDD suspendue) : Compiler fingerprint and report version verified; execute P2 acceptance criteria and record handoff
+
+- 2026-12-03 11:14 [harnais] phase : tests -> free

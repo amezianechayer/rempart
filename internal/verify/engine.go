@@ -140,15 +140,20 @@ type InvariantResult struct {
 	Targets []TargetResult
 }
 
+// ModelCompilerVersion identifies the fact tables and encoding templates
+// fingerprinted by TestModelCompilerVersion (ADR 0017 D7).
+const ModelCompilerVersion = "rempart-formal/1"
+
 // Report is the result of a verification.
 type Report struct {
-	Status             Status
-	InvariantSetSHA256 string
-	Solver             smt.SolverInfo
-	Assumptions        []string
-	Coverage           Coverage
-	Invariants         []InvariantResult
-	Obligations        []Obligation
+	ModelCompilerVersion string
+	Status               Status
+	InvariantSetSHA256   string
+	Solver               smt.SolverInfo
+	Assumptions          []string
+	Coverage             Coverage
+	Invariants           []InvariantResult
+	Obligations          []Obligation
 }
 
 // Engine verifies plans with a solver.
@@ -265,7 +270,7 @@ func (e *Engine) Verify(ctx context.Context, p plan.Plan, set InvariantSet) (Rep
 	defer cancel()
 	n, nerr := LowerNetwork(candidate)
 	r := Report{
-		Status: StatusVerified, InvariantSetSHA256: set.SHA256(), Solver: e.solver.Info(),
+		Status: StatusVerified, ModelCompilerVersion: ModelCompilerVersion, InvariantSetSHA256: set.SHA256(), Solver: e.solver.Info(),
 		Assumptions: []string{AssumptionPriorState, AssumptionPivot, AssumptionAssociations}, Coverage: n.Coverage,
 		Invariants: []InvariantResult{}, Obligations: []Obligation{},
 	}

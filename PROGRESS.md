@@ -2,6 +2,11 @@
 
 > Une entrée par session ou par tâche, la plus récente en haut. Résultats réels seulement : commande, code de retour, durée. Le journal détaillé (preuves, décisions, obligations) reste `docs/STATUS.md`, qui fait foi.
 
+## 2026-12-03 : P2b, version du compilateur
+
+- `TestModelCompilerVersion` rouge sur `undefined: ModelCompilerVersion`, puis vert avec `go test ./internal/verify -run '^TestModelCompilerVersion$' -count=1`. `golangci-lint run ./internal/verify/...` : `0 issues.`.
+- `make -f Makefile verify-quick` : rc=2, lint `0 issues.`. Seul échec `TestCheckCommand/full_without_toolchain_fails_closed`, sortie `check_test.go:151: no toolchain: exit 1, ok false, findings [{Code:TOOL_ISOLATION_UNAVAILABLE Severity:critical Source:rempart}]; want 1, false, TOOL_MISSING`. À valider sur un exécuteur avec isolation.
+
 ## 2026-12-03 : P2b, moteur propositionnel et scénarios
 
 - Rouge initial : `TestIAMCompileScenarios` donnait `03: 0 obligations`, les trois contrôles de couverture étaient vides. Un autre test a reproduit la perte de provenance du Deny inconnu. Après correction, `go test ./internal/plan/... ./internal/policy/... ./internal/verify/... -count=1` : rc=0 sur huit paquets. `golangci-lint run ./internal/verify/...` : `0 issues.`.
